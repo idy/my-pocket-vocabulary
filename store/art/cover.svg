@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <defs>
+    <radialGradient id="bg" cx="72%" cy="45%" r="75%">
+      <stop offset="0" stop-color="#9a85ff"/>
+      <stop offset="1" stop-color="#5b43d6"/>
+    </radialGradient>
+    <g id="ray"><path d="M1390 500 L1320 -900 L1460 -900 Z" fill="#ffffff" fill-opacity="0.08"/></g>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#bg)"/>
+  <g>
+    <use href="#ray"/><use href="#ray" transform="rotate(24 1390 500)"/><use href="#ray" transform="rotate(48 1390 500)"/>
+    <use href="#ray" transform="rotate(72 1390 500)"/><use href="#ray" transform="rotate(96 1390 500)"/><use href="#ray" transform="rotate(120 1390 500)"/>
+    <use href="#ray" transform="rotate(144 1390 500)"/><use href="#ray" transform="rotate(168 1390 500)"/><use href="#ray" transform="rotate(192 1390 500)"/>
+    <use href="#ray" transform="rotate(216 1390 500)"/><use href="#ray" transform="rotate(240 1390 500)"/><use href="#ray" transform="rotate(264 1390 500)"/>
+    <use href="#ray" transform="rotate(288 1390 500)"/><use href="#ray" transform="rotate(312 1390 500)"/><use href="#ray" transform="rotate(336 1390 500)"/>
+  </g>
+  <text x="150" y="430" font-family="PingFang SC, Helvetica Neue" font-weight="700" font-size="128" fill="#ffffff">我的口袋单词本</text>
+  <text x="154" y="530" font-family="Helvetica Neue, Arial" font-weight="700" font-size="64" fill="#ffffff" fill-opacity="0.9">My Pocket Vocabulary</text>
+  <g font-family="PingFang SC, Helvetica Neue" font-weight="600" font-size="40">
+    <rect x="150" y="610" width="200" height="76" rx="38" fill="#ffc83d"/>
+    <text x="250" y="662" text-anchor="middle" fill="#2b2d42">先学</text>
+    <rect x="370" y="610" width="200" height="76" rx="38" fill="#21c07a"/>
+    <text x="470" y="662" text-anchor="middle" fill="#ffffff">再测</text>
+    <rect x="590" y="610" width="260" height="76" rx="38" fill="#ffffff" fill-opacity="0.2"/>
+    <text x="720" y="662" text-anchor="middle" fill="#ffffff">记忆曲线</text>
+  </g>
+  <g transform="rotate(-7 1390 520)">
+    <rect x="1110" y="250" width="560" height="560" rx="72" fill="#3d2aa8"/>
+    <rect x="1110" y="220" width="560" height="560" rx="72" fill="#ffffff"/>
+    <text x="1390" y="530" text-anchor="middle" font-family="Helvetica Neue, Arial" font-weight="800" font-size="230" fill="#7b61ff">Aa</text>
+    <text x="1390" y="640" text-anchor="middle" font-family="Helvetica Neue, Arial" font-weight="700" font-size="64" fill="#2b2d42">panda</text>
+    <rect x="1220" y="690" width="340" height="30" rx="15" fill="#e4e3ef"/>
+    <rect x="1220" y="690" width="220" height="30" rx="15" fill="#21c07a"/>
+  </g>
+  <g transform="translate(1680 230)">
+    <circle r="110" fill="#e0a91f" cy="10"/>
+    <circle r="110" fill="#ffc83d"/>
+    <path d="M0 -64 L18 -22 L64 -20 L28 8 L40 53 L0 28 L-40 53 L-28 8 L-64 -20 L-18 -22 Z" fill="#ffffff"/>
+  </g>
+</svg>

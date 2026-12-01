@@ -1,0 +1,10 @@
+/target/
+/dist/
+/save/
+/samples/
+.DS_Store
+.idea/
+.vscode/
+__pycache__/
+# Browser prototypes of the design, kept locally.
+/demos/

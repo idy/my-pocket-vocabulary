@@ -1,0 +1,15 @@
+# My Pocket Vocabulary: notices
+
+My Pocket Vocabulary is free software under the MIT License (`LICENSE`, shipped as
+`licenses/wordbook-MIT.txt`). Its source is at https://github.com/idy/my-pocket-vocabulary.
+
+## Code from other projects
+
+| Files | From | License |
+| --- | --- | --- |
+| `src/places.rs`, `src/ui/canvas.rs`, `src/ui/text.rs`, `src/ui/input.rs` | [Emulation Center](https://github.com/gizlet/emulation-center), Copyright (c) 2026 gizlet | MIT |
+| `scripts/package.sh`, `scripts/pack.py`, `scripts/zig-cc` | [Overeaten](https://github.com/gizlet/overeaten), Copyright (c) 2026 gizlet | MIT |
+| `src/gst.rs`, `src/volume.rs`, the app frame | [My Pocket Library](https://github.com/idy/my-pocket-library), Copyright (c) 2026 idy | MIT |
+
+The fonts, badge pictures and the built-in word list are listed with their
+licenses in `ASSETS.md`.

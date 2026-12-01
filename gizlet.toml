@@ -1,0 +1,61 @@
+id = "io.gizlet.lingo"
+name = "My Pocket Vocabulary"
+version = "0.1.0"
+kind = "app"
+category = "app"
+subcategories = ["education"]
+description = "Learn the words of a textbook unit: see and hear each new word with its picture and sentence, then test yourself with pictures, sounds, meanings, sentences and spelling. A memory curve brings words back before they are forgotten."
+color = "#7B61FF"
+license = "MIT"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.png"
+screenshots = [
+    "store/screenshots/home.png",
+    "store/screenshots/learn.png",
+    "store/screenshots/quiz.png",
+    "store/screenshots/result.png",
+    "store/screenshots/badge.png",
+    "store/screenshots/studying.png",
+    "store/screenshots/achievements.png",
+]
+
+[names]
+zh-CN = "我的口袋单词本"
+
+[descriptions]
+zh-CN = "跟着教材单元背单词：先看图、听音、读例句学会新词，再用看图选词、听音选图、选意思、例句填空和拼写测一测。记忆曲线会在快忘的时候安排复习。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "dpad"
+action = "Move; left and right slide the home screen and turn cards"
+actions = { zh-CN = "移动；左右切换首页、翻词卡" }
+
+[[controls]]
+button = "a"
+action = "Start, choose or place a letter"
+actions = { zh-CN = "开始、选择、放字母" }
+
+[[controls]]
+button = "b"
+action = "Back, delete a letter or leave a lesson"
+actions = { zh-CN = "返回、删除字母、退出这一课" }
+
+[[controls]]
+button = "x"
+action = "Hint a letter when spelling"
+actions = { zh-CN = "拼写时提示一个字母" }
+
+[[controls]]
+button = "y"
+action = "Hear the word again"
+actions = { zh-CN = "再听一遍发音" }
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/wordbook"
