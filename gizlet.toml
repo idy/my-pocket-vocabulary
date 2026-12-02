@@ -1,9 +1,9 @@
 id = "io.gizlet.lingo"
 name = "My Pocket Vocabulary"
-version = "0.1.0"
+version = "0.1.1"
 kind = "app"
 category = "app"
-subcategories = ["education"]
+subcategories = ["learning"]
 description = "Learn the words of a textbook unit: see and hear each new word with its picture and sentence, then test yourself with pictures, sounds, meanings, sentences and spelling. A memory curve brings words back before they are forgotten."
 color = "#7B61FF"
 license = "MIT"
