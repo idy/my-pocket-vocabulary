@@ -1,5 +1,6 @@
 //! Pieces several screens draw: solid buttons and cards, the hint row,
-//! bars and page dots, icons, sunbursts, confetti, the toast and the volume.
+//! bars, icons, confetti, smooth boxes, shadows and pictures, the toast and
+//! the volume.
 // Drawing takes a position, a size and colours.
 #![allow(clippy::too_many_arguments)]
 
@@ -97,19 +98,6 @@ pub fn bar(c: &Canvas, x: f32, y: f32, w: f32, h: f32, frac: f32, color: Color) 
     }
 }
 
-/// Page dots, the current one long and purple; `at` may sit between pages.
-pub fn dots(c: &Canvas, n: usize, at: f32, cy: f32) {
-    let widths: Vec<f32> = (0..n).map(|i| 10.0 + 20.0 * (1.0 - (at - i as f32).abs()).max(0.0)).collect();
-    let total: f32 = widths.iter().sum::<f32>() + 8.0 * (n as f32 - 1.0);
-    let mut x = (cv::W - total) / 2.0;
-    for (i, w) in widths.iter().enumerate() {
-        let on = (1.0 - (at - i as f32).abs()).max(0.0);
-        let color = if on > 0.5 { cv::PURPLE } else { cv::LINE };
-        c.fill(x, cy - 5.0, *w, 10.0, 5.0, color);
-        x += w + 8.0;
-    }
-}
-
 pub fn star(c: &Canvas, cx: f32, cy: f32, r: f32, color: Color) {
     let point = |k: i32, radius: f32| {
         let a = (k as f32 * 36.0 - 90.0).to_radians();
@@ -128,30 +116,9 @@ pub fn check(c: &Canvas, cx: f32, cy: f32, s: f32, color: Color) {
     c.line(cx - s * 0.08, cy + s * 0.24, cx + s * 0.34, cy - s * 0.24, w, color);
 }
 
-pub fn cross(c: &Canvas, cx: f32, cy: f32, s: f32, color: Color) {
-    let (d, w) = (s * 0.3, s * 0.12);
-    c.line(cx - d, cy - d, cx + d, cy + d, w, color);
-    c.line(cx - d, cy + d, cx + d, cy - d, w, color);
-}
-
-/// A chevron pointing right.
-pub fn chevron(c: &Canvas, cx: f32, cy: f32, s: f32, thick: f32, color: Color) {
-    c.line(cx - s * 0.2, cy - s * 0.4, cx + s * 0.2, cy, thick, color);
-    c.line(cx + s * 0.2, cy, cx - s * 0.2, cy + s * 0.4, thick, color);
-}
-
 /// A play triangle.
 pub fn play(c: &Canvas, cx: f32, cy: f32, s: f32, color: Color) {
     c.triangle((cx - s * 0.32, cy - s * 0.4), (cx - s * 0.32, cy + s * 0.4), (cx + s * 0.4, cy), color);
-}
-
-/// A circular arrow, for reviewing.
-pub fn again(c: &Canvas, cx: f32, cy: f32, s: f32, color: Color) {
-    let r = s * 0.34;
-    c.ring(cx, cy, r - s * 0.07, r + s * 0.07, -60.0, 230.0, color);
-    let a = (-60.0f32).to_radians();
-    let (tx, ty) = (cx + r * a.cos(), cy + r * a.sin());
-    c.triangle((tx - s * 0.17, ty - s * 0.06), (tx + s * 0.13, ty - s * 0.12), (tx + s * 0.02, ty + s * 0.18), color);
 }
 
 /// A speaker with sound waves, waving while `playing`.
@@ -163,18 +130,6 @@ pub fn speaker(c: &Canvas, cx: f32, cy: f32, s: f32, color: Color, time: f64, pl
         let phase = if playing { ((time * 4.0 - k as f64 * 0.6).sin() * 0.5 + 0.5) as f32 } else { 1.0 };
         let r = s * (0.2 + 0.18 * k as f32);
         c.ring(cx + s * 0.04, cy, r, r + s * 0.08, -50.0, 50.0, alpha(color, 0.35 + 0.65 * phase));
-    }
-}
-
-/// A sunburst of `n` rays turned by `turn` degrees, between two radii.
-pub fn rays(c: &Canvas, cx: f32, cy: f32, inner: f32, outer: f32, n: usize, turn: f32, color: Color) {
-    let step = 360.0 / n as f32;
-    for k in 0..n {
-        let a0 = (turn + k as f32 * step).to_radians();
-        let a1 = (turn + k as f32 * step + step / 2.0).to_radians();
-        let p = |a: f32, r: f32| (cx + r * a.cos(), cy + r * a.sin());
-        c.triangle(p(a0, inner), p(a0, outer), p(a1, outer), color);
-        c.triangle(p(a0, inner), p(a1, outer), p(a1, inner), color);
     }
 }
 
@@ -232,11 +187,6 @@ pub fn volume(ctx: &Ctx, c: &Canvas, level: f32) {
     c.text_right(&ctx.text, Face::Bold, &n, x + w - 16.0, y + 22.0, 15.0, cv::WHITE);
 }
 
-/// A screen's title at the top left.
-pub fn title(ctx: &Ctx, c: &Canvas, s: &str) {
-    c.text_mid(&ctx.text, Face::Title, s, 28.0, 31.0, 24.0, cv::INK);
-}
-
 /// A picture filling its box with rounded corners; a blank pale card when
 /// there is none.
 pub fn picture(ctx: &mut Ctx, c: &Canvas, path: Option<&std::path::Path>, x: f32, y: f32, w: f32, h: f32, r: f32) {
@@ -278,7 +228,12 @@ pub fn cloud(c: &Canvas, cx: f32, cy: f32, s: f32, color: Color) {
     c.circle(cx + s * 0.28, cy + s * 0.08, s * 0.17, color);
     c.fill(cx - s * 0.2, cy + s * 0.05, s * 0.48, s * 0.2, 0.0, color);
     c.fill(cx - s * 0.03, cy - s * 0.02, s * 0.08, s * 0.22, 0.0, cv::WHITE);
-    c.triangle((cx - s * 0.13, cy + s * 0.16), (cx + s * 0.15, cy + s * 0.16), (cx + s * 0.01, cy + s * 0.3), cv::WHITE);
+    c.triangle(
+        (cx - s * 0.13, cy + s * 0.16),
+        (cx + s * 0.15, cy + s * 0.16),
+        (cx + s * 0.01, cy + s * 0.3),
+        cv::WHITE,
+    );
 }
 
 /// A small spinner, turning with `time`.
@@ -390,7 +345,15 @@ pub fn disc(ctx: &mut Ctx, c: &Canvas, cx: f32, cy: f32, r: f32, color: Color) {
 
 /// A rounded box shaded as the prototype's cards: from `color` mixed with
 /// `light` of white at one end of `angle` to `color` at the other.
-pub fn shaded(ctx: &mut Ctx, c: &Canvas, (x, y, w, h): (f32, f32, f32, f32), r: f32, color: Color, light: f32, angle: f32) {
+pub fn shaded(
+    ctx: &mut Ctx,
+    c: &Canvas,
+    (x, y, w, h): (f32, f32, f32, f32),
+    r: f32,
+    color: Color,
+    light: f32,
+    angle: f32,
+) {
     let (pw, ph, pr) = (ctx.pixels(w), ctx.pixels(h), r * ctx.px);
     let key = format!("shaded:{pw}x{ph}:{pr:.1}:{:02x}{:02x}{:02x}:{light}:{angle}", color.r, color.g, color.b);
     let tex = ctx.made(key, |_| {
@@ -401,7 +364,15 @@ pub fn shaded(ctx: &mut Ctx, c: &Canvas, (x, y, w, h): (f32, f32, f32, f32), r: 
 }
 
 /// A soft shadow under a `w`×`h` box, as CSS's `box-shadow: 0 drop blur`.
-pub fn soft_shadow(ctx: &mut Ctx, c: &Canvas, (x, y, w, h): (f32, f32, f32, f32), r: f32, drop: f32, blur: f32, color: Color) {
+pub fn soft_shadow(
+    ctx: &mut Ctx,
+    c: &Canvas,
+    (x, y, w, h): (f32, f32, f32, f32),
+    r: f32,
+    drop: f32,
+    blur: f32,
+    color: Color,
+) {
     let (pw, ph, pr, pb) = (ctx.pixels(w), ctx.pixels(h), r * ctx.px, blur * ctx.px);
     let tex = ctx.made(format!("shadow:{pw}x{ph}:{pr:.1}:{pb:.1}"), |_| art::shadow(pw, ph, pr, pb));
     let pad = art::shadow_pad(pb) as f32 / ctx.px;
@@ -471,9 +442,20 @@ pub fn lines(text: &Text, face: Face, s: &str, size: f32, width: f32, max_lines:
 
 /// `s` with `spacing` added after each character, from `x` with its middle
 /// on `cy`, or centred on `x` when `centred`. Returns its width.
-pub fn spaced(ctx: &Ctx, c: &Canvas, face: Face, s: &str, (x, cy): (f32, f32), size: f32, spacing: f32, centred: bool, color: Color) -> f32 {
+pub fn spaced(
+    ctx: &Ctx,
+    c: &Canvas,
+    face: Face,
+    s: &str,
+    (x, cy): (f32, f32),
+    size: f32,
+    spacing: f32,
+    centred: bool,
+    color: Color,
+) -> f32 {
     let mut buf = [0u8; 4];
-    let width: f32 = s.chars().map(|ch| ctx.text.measure(face, ch.encode_utf8(&mut buf), size) + spacing).sum::<f32>() - spacing;
+    let width: f32 =
+        s.chars().map(|ch| ctx.text.measure(face, ch.encode_utf8(&mut buf), size) + spacing).sum::<f32>() - spacing;
     let mut at = if centred { x - width / 2.0 } else { x };
     for ch in s.chars() {
         let g = ch.encode_utf8(&mut buf);

@@ -242,6 +242,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gizlet-device-input"
+version = "1.1.0"
+source = "git+https://github.com/gizlet/device-input?tag=v1.1.0#8477802f12b365fc87d518e2e2f1cd9accb7c753"
+dependencies = [
+ "libc",
+ "raylib-sys",
+ "serde_json",
+]
+
+[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -473,6 +483,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rayui"
+version = "0.3.1"
+source = "git+https://github.com/gizlet/rayui?tag=v0.3.1#3b2af54a9ae286d1c41284afa600cb274b75f9f4"
+dependencies = [
+ "gizlet-device-input",
+ "libc",
+ "raylib-sys",
+ "ttf-parser",
+]
+
+[[package]]
 name = "regex"
 version = "1.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -667,6 +688,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ttf-parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -820,13 +847,14 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "wordbook"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "image",
  "libc",
  "libloading 0.9.1",
  "raylib-sys",
+ "rayui",
  "serde",
  "serde_json",
  "sha2",

@@ -116,7 +116,14 @@ pub fn load(dir: &Path) -> Result<Lesson, String> {
         });
     }
     let title = if raw.title.trim().is_empty() { raw.id.clone() } else { raw.title.trim().to_string() };
-    Ok(Lesson { id: raw.id, title, target: raw.target_language, prompt: raw.prompt_language, dir: dir.to_path_buf(), words })
+    Ok(Lesson {
+        id: raw.id,
+        title,
+        target: raw.target_language,
+        prompt: raw.prompt_language,
+        dir: dir.to_path_buf(),
+        words,
+    })
 }
 
 #[cfg(test)]
@@ -152,11 +159,17 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         write(&dir, "pep/u04", &[("duck", "鸭子"), ("pig", "猪"), ("duck", "重复")]);
         let lesson = load(&dir).unwrap();
-        assert_eq!((lesson.id.as_str(), lesson.title.as_str(), lesson.target.as_str()), ("pep/u04", "We love animals", "en"));
+        assert_eq!(
+            (lesson.id.as_str(), lesson.title.as_str(), lesson.target.as_str()),
+            ("pep/u04", "We love animals", "en")
+        );
         assert!(!lesson.chinese());
         assert_eq!(lesson.words.len(), 2, "a repeated id is read once");
         let duck = &lesson.words[0];
-        assert_eq!((duck.id.as_str(), duck.meaning.as_str(), duck.example.as_str()), ("en.duck.x", "鸭子", "I see a duck."));
+        assert_eq!(
+            (duck.id.as_str(), duck.meaning.as_str(), duck.example.as_str()),
+            ("en.duck.x", "鸭子", "I see a duck.")
+        );
         assert_eq!(duck.audio, Some(dir.join("duck.mp3")));
         assert_eq!(duck.example_audio, None, "a missing file is left out");
         assert_eq!(lesson.words[1].image, None);

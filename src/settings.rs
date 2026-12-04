@@ -109,7 +109,8 @@ mod tests {
         assert_eq!(chosen.root(None, &save), PathBuf::from("/media/tf2/Words "));
         assert_eq!(Settings::default().root(None, &save), save.join("library"));
         // An earlier version's settings: their unknown keys are ignored.
-        std::fs::write(save.join("settings.ini"), "folder=tf2\nlesson=pep/u04\ncurve=sm2\nunit=../x\nreps=4\n").unwrap();
+        std::fs::write(save.join("settings.ini"), "folder=tf2\nlesson=pep/u04\ncurve=sm2\nunit=../x\nreps=4\n")
+            .unwrap();
         assert_eq!(Settings::load(&save), Settings::default());
         std::fs::remove_dir_all(save).unwrap();
         assert_eq!(step_in(&REPS, 3, 1), 5);

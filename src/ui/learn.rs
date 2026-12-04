@@ -86,7 +86,15 @@ impl Screen for Learn {
             c.circle(cv::W / 2.0, 180.0, 50.0, cv::BLUE);
             widgets::check(c, cv::W / 2.0, 180.0, 56.0, cv::WHITE);
             c.text_center(&ctx.text, Face::Title, t("learn_done"), cv::W / 2.0, 270.0, 32.0, cv::INK);
-            c.text_center(&ctx.text, Face::Bold, &fill("all_seen", &[&self.lesson.words.len()]), cv::W / 2.0, 306.0, 18.0, cv::MUTED);
+            c.text_center(
+                &ctx.text,
+                Face::Bold,
+                &fill("all_seen", &[&self.lesson.words.len()]),
+                cv::W / 2.0,
+                306.0,
+                18.0,
+                cv::MUTED,
+            );
             for (k, label) in [t("go_practice"), t("see_again")].iter().enumerate() {
                 let x = cv::W / 2.0 - 179.0 + k as f32 * 188.0;
                 let focused = k == self.choice;
@@ -114,7 +122,19 @@ impl Screen for Learn {
         c.circle(283.0, 247.0 + lift, 21.0, cv::rgb(0xfef3c7));
         widgets::speaker(c, 283.0, 247.0 + lift, 24.0, cv::rgb(0xb45309), ctx.time, ctx.sound.busy());
         if !word.example.is_empty() {
-            widgets::highlighted(ctx, c, &word.example, &word.word, chinese, (36.0, 336.0), 21.0, 568.0, (cv::INK, cv::BLUE_DARK), 2, false);
+            widgets::highlighted(
+                ctx,
+                c,
+                &word.example,
+                &word.word,
+                chinese,
+                (36.0, 336.0),
+                21.0,
+                568.0,
+                (cv::INK, cv::BLUE_DARK),
+                2,
+                false,
+            );
             if !chinese && !word.example_meaning.is_empty() {
                 let tr = ctx.text.fit(Face::Bold, &word.example_meaning, 16.0, 568.0);
                 c.text_mid(&ctx.text, Face::Bold, &tr, 36.0, 402.0, 16.0, cv::MUTED);

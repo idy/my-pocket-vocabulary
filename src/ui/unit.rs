@@ -26,8 +26,11 @@ pub struct UnitPage {
     read_at: Option<u64>,
 }
 
-const MODES: [(&str, Color, Color); 3] =
-    [("listen", cv::TEAL, cv::TEAL_DARK), ("learn", cv::BLUE, cv::BLUE_DARK), ("practice", cv::PURPLE, cv::PURPLE_DARK)];
+const MODES: [(&str, Color, Color); 3] = [
+    ("listen", cv::TEAL, cv::TEAL_DARK),
+    ("learn", cv::BLUE, cv::BLUE_DARK),
+    ("practice", cv::PURPLE, cv::PURPLE_DARK),
+];
 
 impl UnitPage {
     pub fn new(_ctx: &Ctx, unit: &str) -> UnitPage {
@@ -218,7 +221,14 @@ impl Screen for UnitPage {
         widgets::hints(
             ctx,
             c,
-            &[("A", a), ("←→", t("choose")), ("L", t("prev_unit")), ("R", t("next_unit")), ("X", t("pick_textbook")), ("B", t("back"))],
+            &[
+                ("A", a),
+                ("←→", t("choose")),
+                ("L", t("prev_unit")),
+                ("R", t("next_unit")),
+                ("X", t("pick_textbook")),
+                ("B", t("back")),
+            ],
             false,
         );
     }

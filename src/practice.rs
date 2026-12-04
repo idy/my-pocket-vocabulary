@@ -200,7 +200,13 @@ impl Round {
     pub fn new(words: &[usize], rng: &mut Rng) -> Round {
         let mut order = words.to_vec();
         rng.shuffle(&mut order);
-        Round { queue: order.into_iter().map(|w| (w, false)).collect(), pos: 0, first_right: Vec::new(), slipped: Vec::new(), words: words.len() }
+        Round {
+            queue: order.into_iter().map(|w| (w, false)).collect(),
+            pos: 0,
+            first_right: Vec::new(),
+            slipped: Vec::new(),
+            words: words.len(),
+        }
     }
 
     pub fn current(&self) -> Option<usize> {
@@ -256,7 +262,8 @@ mod tests {
         let mut rng = Rng::new(3);
         for word in ["ruler", "pencil case", "elephant", "window-shopping", "Monday", "TV", "1950s electric guitar"] {
             let keys = keyboard(word, false, &[], &mut rng);
-            let distinct: std::collections::HashSet<char> = word.chars().filter(|c| c.is_alphabetic()).map(fold).collect();
+            let distinct: std::collections::HashSet<char> =
+                word.chars().filter(|c| c.is_alphabetic()).map(fold).collect();
             assert_eq!(keys.len(), key_count(distinct.len()), "{word}");
             assert!(distinct.iter().all(|c| keys.iter().any(|k| fold(*k) == *c)), "{word}: {keys:?}");
             let unique: std::collections::HashSet<char> = keys.iter().copied().collect();

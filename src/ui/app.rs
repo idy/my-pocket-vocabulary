@@ -4,9 +4,9 @@ use super::canvas::{self, Canvas};
 use super::input::{Button, Controls};
 use super::text::Text;
 use super::{start, widgets};
-use raylib_sys::{self as ffi, Image, Texture2D};
+use raylib_sys::{self as ffi, Texture2D};
 use std::collections::{HashMap, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use wordbook::catalog::{self, Downloads, Failure, Status, Task};
 use wordbook::gst::Player;
 use wordbook::i18n::{fill, t};
@@ -108,14 +108,11 @@ pub struct Ctx {
     pub status: Status,
     pub power: Power,
     pub power_events: Vec<PowerEvent>,
-    /// The app's folder of fonts.
-    pub assets: PathBuf,
     pub volume: Volume,
     pub sound: Sound,
     pub rng: Rng,
     /// The players' own volume, where the system volume cannot be set.
     player_volume: f64,
-    images: HashMap<PathBuf, Option<Texture2D>>,
     /// Pictures made in memory (smooth boxes, shadows, card faces), by what
     /// they show and their size in pixels.
     made: HashMap<String, Texture2D>,
@@ -129,22 +126,6 @@ pub struct Ctx {
     pub offline: bool,
 }
 
-fn assets_dir() -> PathBuf {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(dir) = std::env::var_os("GIZLET_APP_DIR") {
-        candidates.push(PathBuf::from(dir).join("assets"));
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(bin) = exe.parent() {
-            candidates.push(bin.join("../assets"));
-        }
-    }
-    candidates.push("assets".into());
-    candidates.into_iter().find(|d| d.join("fonts/Inter-Regular.ttf").is_file()).unwrap_or_else(|| "assets".into())
-}
-
-const RGBA: i32 = ffi::PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32;
-
 impl Ctx {
     fn new(scale: f32) -> Ctx {
         let save = wordbook::save_dir();
@@ -157,10 +138,8 @@ impl Ctx {
         extra.push_str("0123456789/·…：，。！？×+★");
         let volume = Volume::detect();
         let seed = std::env::var("WORDBOOK_SEED").ok().and_then(|s| s.parse().ok());
-        let assets = assets_dir();
         let mut ctx = Ctx {
-            text: Text::load(&assets.join("fonts"), scale, &extra),
-            assets,
+            text: Text::new(scale, &extra),
             input: Controls::new(),
             dt: 0.0,
             time: 0.0,
@@ -179,7 +158,6 @@ impl Ctx {
             made: HashMap::new(),
             px: scale,
             rng: seed.map_or_else(Rng::from_time, Rng::new),
-            images: HashMap::new(),
             toast: None,
             volume_until: 0.0,
             tf2_checked: 0.0,
@@ -259,39 +237,7 @@ impl Ctx {
         }
     }
 
-    /// A picture, scaled to fit 320×400; nothing when it cannot be read.
-    pub fn image(&mut self, path: &Path) -> Option<Texture2D> {
-        if let Some(tex) = self.images.get(path) {
-            return *tex;
-        }
-        let tex = match wordbook::images::load(path, (320, 400)) {
-            Ok(p) => unsafe {
-                let image = Image {
-                    data: p.rgba.as_ptr() as *mut _,
-                    width: p.width as i32,
-                    height: p.height as i32,
-                    mipmaps: 1,
-                    format: RGBA,
-                };
-                let tex = ffi::LoadTextureFromImage(image);
-                ffi::SetTextureFilter(tex, ffi::TextureFilter::TEXTURE_FILTER_BILINEAR as i32);
-                Some(tex)
-            },
-            Err(e) => {
-                eprintln!("wordbook: {}: {e}", path.display());
-                None
-            }
-        };
-        self.images.insert(path.to_path_buf(), tex);
-        tex
-    }
-
     fn forget_images(&mut self) {
-        for (_, tex) in self.images.drain() {
-            if let Some(tex) = tex {
-                unsafe { ffi::UnloadTexture(tex) };
-            }
-        }
         for (_, tex) in self.made.drain() {
             unsafe { ffi::UnloadTexture(tex) };
         }
@@ -455,6 +401,7 @@ impl App {
         let c = Canvas::now();
         if (ctx.px - c.scale()).abs() > 1e-3 {
             ctx.px = c.scale();
+            ctx.text.resize(ctx.px);
             ctx.forget_images();
         }
         if let Some(top) = self.stack.last_mut() {

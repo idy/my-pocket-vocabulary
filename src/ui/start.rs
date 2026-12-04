@@ -217,7 +217,8 @@ impl Start {
         let (color, dark) = match tile {
             Tile::Continue(_) => (cv::PURPLE, cv::PURPLE_DARK),
             Tile::Language(path) => {
-                let color = tree::find(&ctx.tree, path).and_then(|n| cv::parse(n.info.color.as_deref())).unwrap_or(cv::BLUE);
+                let color =
+                    tree::find(&ctx.tree, path).and_then(|n| cv::parse(n.info.color.as_deref())).unwrap_or(cv::BLUE);
                 (color, cv::darker(color, 0.2))
             }
         };

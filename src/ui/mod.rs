@@ -8,7 +8,6 @@ pub mod learn;
 pub mod listen;
 pub mod lock;
 pub mod practice;
-pub mod sheet;
 pub mod start;
 pub mod text;
 pub mod unit;

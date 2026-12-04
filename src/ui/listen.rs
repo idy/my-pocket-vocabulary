@@ -223,7 +223,14 @@ impl Screen for Listen {
             }
             let reading = self.playing && self.phase == Phase::Word;
             let base = if chinese { 74.0 } else { 58.0 };
-            let size = widgets::fit_size(&ctx.text, Face::Title, &word.word, base * if reading { 1.06 } else { 1.0 }, 24.0, 580.0);
+            let size = widgets::fit_size(
+                &ctx.text,
+                Face::Title,
+                &word.word,
+                base * if reading { 1.06 } else { 1.0 },
+                24.0,
+                580.0,
+            );
             c.text_center(&ctx.text, Face::Title, &word.word, cv::W / 2.0, 252.0, size, cv::WHITE);
             let meaning = ctx.text.fit(Face::Bold, &word.meaning, 24.0, 580.0);
             c.text_center(&ctx.text, Face::Bold, &meaning, cv::W / 2.0, 296.0, 24.0, alpha(cv::WHITE, 0.92));
@@ -231,7 +238,12 @@ impl Screen for Listen {
             let dots = reps as f32 * 20.0 - 8.0;
             for r in 0..reps {
                 let on = reading && r <= self.rep;
-                c.circle(cv::W / 2.0 - dots / 2.0 + 6.0 + r as f32 * 20.0, 326.0, 6.0, alpha(cv::WHITE, if on { 1.0 } else { 0.32 }));
+                c.circle(
+                    cv::W / 2.0 - dots / 2.0 + 6.0 + r as f32 * 20.0,
+                    326.0,
+                    6.0,
+                    alpha(cv::WHITE, if on { 1.0 } else { 0.32 }),
+                );
             }
             if !word.example.is_empty() {
                 let lit = self.playing && self.phase == Phase::Example;

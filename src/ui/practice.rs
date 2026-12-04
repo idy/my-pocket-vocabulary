@@ -65,7 +65,8 @@ impl Practice {
         let chinese = lesson.chinese();
         let pool = if chinese { book_characters(&lesson) } else { Vec::new() };
         ctx.text.need(&pool.iter().collect::<String>());
-        let words: Vec<usize> = (0..lesson.words.len()).filter(|&k| practisable(&lesson.words[k].word, chinese)).collect();
+        let words: Vec<usize> =
+            (0..lesson.words.len()).filter(|&k| practisable(&lesson.words[k].word, chinese)).collect();
         let round = Round::new(&words, &mut ctx.rng);
         let mut p = Practice {
             lesson,
@@ -146,8 +147,9 @@ impl Screen for Practice {
                 if self.choice == 1 {
                     return Nav::Pop;
                 }
-                let words: Vec<usize> =
-                    (0..self.lesson.words.len()).filter(|&k| practisable(&self.lesson.words[k].word, self.chinese)).collect();
+                let words: Vec<usize> = (0..self.lesson.words.len())
+                    .filter(|&k| practisable(&self.lesson.words[k].word, self.chinese))
+                    .collect();
                 self.round = Round::new(&words, &mut ctx.rng);
                 self.choice = 0;
                 self.setup(ctx);
@@ -196,7 +198,9 @@ impl Screen for Practice {
             self.draw_result(ctx, c);
             return;
         }
-        let Some(k) = self.round.current().or_else(|| self.right_at.and(self.round.first_right.last().copied())) else { return };
+        let Some(k) = self.round.current().or_else(|| self.right_at.and(self.round.first_right.last().copied())) else {
+            return;
+        };
         let word = self.lesson.words[k].clone();
         let (pos, total) = self.round.progress();
         let done = pos + usize::from(self.right_at.is_some() && !self.round.over());
@@ -223,7 +227,7 @@ impl Screen for Practice {
         // The slots.
         let spelling = self.spelling.clone().unwrap_or_else(|| Spelling::new(&word.word, self.chinese));
         let n = spelling.chars.len();
-        let slot = (((600.0 - (n as f32 - 1.0) * 6.0) / n as f32).min(50.0)).max(14.0);
+        let slot = ((600.0 - (n as f32 - 1.0) * 6.0) / n as f32).clamp(14.0, 50.0);
         let gap_w = |i: usize| if spelling.chars[i] == ' ' { 16.0 } else { slot };
         let total_w: f32 = (0..n).map(gap_w).sum::<f32>() + (n as f32 - 1.0) * 6.0;
         let mut x = (cv::W - total_w) / 2.0;
@@ -241,7 +245,10 @@ impl Screen for Practice {
                 x += w + 6.0;
                 continue;
             }
-            let popping = self.filled_at.filter(|(k, at)| *k == i && ctx.time - at < 0.25).map(|(_, at)| widgets::pop(((ctx.time - at) / 0.25) as f32));
+            let popping = self
+                .filled_at
+                .filter(|(k, at)| *k == i && ctx.time - at < 0.25)
+                .map(|(_, at)| widgets::pop(((ctx.time - at) / 0.25) as f32));
             let grow = popping.unwrap_or(1.0);
             let (sw, sh) = (w * grow, 58.0 * grow);
             let (sx, sy) = (x + (w - sw) / 2.0, 211.0 + (58.0 - sh) / 2.0);
@@ -288,7 +295,9 @@ impl Screen for Practice {
             let x = (cv::W - grid_w) / 2.0 + col as f32 * (kw + 10.0);
             let mut y = ky + row as f32 * (kh + 10.0);
             let wrong = self.wrong.filter(|(w, _)| *w == k);
-            let shake = wrong.map_or(0.0, |(_, at)| ((ctx.time - at) * 60.0).sin() as f32 * 6.0 * (1.0 - ((ctx.time - at) / FLASH) as f32).max(0.0));
+            let shake = wrong.map_or(0.0, |(_, at)| {
+                ((ctx.time - at) * 60.0).sin() as f32 * 6.0 * (1.0 - ((ctx.time - at) / FLASH) as f32).max(0.0)
+            });
             let focused = k == self.focus && !won;
             if focused {
                 y -= 2.0;
@@ -304,7 +313,14 @@ impl Screen for Practice {
             } else {
                 if self.hint == Some(k) {
                     let pulse = 0.5 + 0.5 * (ctx.time * 7.0).sin() as f32;
-                    c.fill(x - 6.0 * pulse, y - 6.0 * pulse, kw + 12.0 * pulse, kh + 12.0 * pulse, 20.0, alpha(cv::YELLOW, 0.9 - 0.6 * pulse));
+                    c.fill(
+                        x - 6.0 * pulse,
+                        y - 6.0 * pulse,
+                        kw + 12.0 * pulse,
+                        kh + 12.0 * pulse,
+                        20.0,
+                        alpha(cv::YELLOW, 0.9 - 0.6 * pulse),
+                    );
                 }
                 widgets::card(c, x, y, kw, kh, 16.0, false);
                 c.text_center(&ctx.text, Face::Title, &label, x + kw / 2.0, y + kh / 2.0, font, cv::INK);
@@ -346,7 +362,8 @@ impl Practice {
         slipped.dedup();
         if !slipped.is_empty() {
             c.text_center(&ctx.text, Face::Bold, t("to_practise"), cv::W / 2.0, 266.0, 14.0, cv::MUTED);
-            let widths: Vec<f32> = slipped.iter().take(6).map(|w| ctx.text.measure(Face::Bold, w, 16.0) + 24.0).collect();
+            let widths: Vec<f32> =
+                slipped.iter().take(6).map(|w| ctx.text.measure(Face::Bold, w, 16.0) + 24.0).collect();
             let total: f32 = widths.iter().sum::<f32>() + 8.0 * (widths.len() as f32 - 1.0);
             let mut x = (cv::W - total.min(600.0)) / 2.0;
             for (w, word) in widths.iter().zip(slipped.iter()) {

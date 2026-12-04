@@ -38,17 +38,16 @@ inc=$zig_lib/libc/include
 [ -d "$inc/generic-glibc" ] || { echo "zig's glibc headers are missing under $inc" >&2; exit 1; }
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$root/scripts/zig-cc"
 export CC_aarch64_unknown_linux_gnu="$root/scripts/zig-cc"
+export AR_aarch64_unknown_linux_gnu="zig ar"
 export BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu="-isystem $inc/aarch64-linux-gnu -isystem $inc/generic-glibc -isystem $inc/any-linux-any"
 
 cd "$root"
 cargo build --release --locked --target "$target" --features gizlet-os
 
 rm -rf "$out"
-mkdir -p "$out/bin" "$out/assets" "$out/licenses"
+mkdir -p "$out/bin" "$out/licenses"
 cp "target/$target/release/wordbook" "$out/bin/wordbook"
-cp -R assets/fonts assets/badges assets/library "$out/assets/"
 cp LICENSE "$out/licenses/wordbook-MIT.txt"
 cp NOTICE.md ASSETS.md "$out/licenses/"
-cp assets/fonts/Inter-OFL.txt assets/fonts/SpaceGrotesk-OFL.txt assets/fonts/DroidSansFallback-LICENSE.txt "$out/licenses/"
-cp assets/badges/LICENSE-GRAPHICS.txt "$out/licenses/twemoji-CC-BY-4.0.txt"
+cp licenses/*.txt "$out/licenses/"
 $python scripts/pack.py "$out" "$target"

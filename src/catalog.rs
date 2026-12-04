@@ -488,8 +488,10 @@ fn unpack(book: &Path, info: &Dir, progress: &dyn Fn(Step)) -> Result<()> {
     result
 }
 
-/// Installs every unit of the book at `book` not there yet: from its pack,
-/// then one by one for any the pack did not bring.
+/// Installs every unit of the book at `book` not there yet: from its pack
+/// when none is there, then one by one for any the pack did not bring. Once
+/// some units are there, as after an interrupted download, only the missing
+/// ones are fetched, each on its own.
 pub fn install_book(book: &Path, info: &Dir, progress: &dyn Fn(Step)) -> Result<()> {
     let missing: Vec<&Episode> = info.episodes.iter().filter(|e| !installed(book, e)).collect();
     if missing.is_empty() {
@@ -501,7 +503,7 @@ pub fn install_book(book: &Path, info: &Dir, progress: &dyn Fn(Step)) -> Result<
             return Err(Failure::NoSpace(need - free));
         }
     }
-    let whole = missing.len() > 1 && info.pack.is_some();
+    let whole = missing.len() > 1 && missing.len() == info.episodes.len() && info.pack.is_some();
     let packed = if whole { unpack(book, info, progress) } else { Ok(()) };
     let mut first = packed.err();
     for episode in info.episodes.iter().filter(|e| !installed(book, e)) {
@@ -570,9 +572,19 @@ pub fn free_space(_path: &Path) -> Option<u64> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Task {
     /// Syncs the catalogue, then queues the units it changed.
-    Sync { url: String, root: PathBuf },
-    Book { root: PathBuf, book: String },
-    Unit { root: PathBuf, book: String, dir: String },
+    Sync {
+        url: String,
+        root: PathBuf,
+    },
+    Book {
+        root: PathBuf,
+        book: String,
+    },
+    Unit {
+        root: PathBuf,
+        book: String,
+        dir: String,
+    },
 }
 
 impl Task {
@@ -786,7 +798,12 @@ pub mod tests {
             for (name, bytes) in [("lesson.json".to_string(), &lesson), (format!("{word}.jpg"), &image)] {
                 let digest = sha(bytes);
                 std::fs::write(dir.join("files").join(&digest), bytes).unwrap();
-                files.push(RemoteFile { name: name.clone(), url: format!("files/{digest}"), sha256: digest, size: bytes.len() as u64 });
+                files.push(RemoteFile {
+                    name: name.clone(),
+                    url: format!("files/{digest}"),
+                    sha256: digest,
+                    size: bytes.len() as u64,
+                });
                 if pack_units.contains(&unit) {
                     let mut header = tar::Header::new_gnu();
                     header.set_size(bytes.len() as u64);
@@ -795,11 +812,19 @@ pub mod tests {
                     tar.append_data(&mut header, format!("{unit}/{name}"), bytes.as_slice()).unwrap();
                 }
             }
-            episodes.push(Episode { dir: unit.into(), label: format!("Unit {}", k + 1), title: format!("Unit {k}"), words: 1, files, ..Episode::default() });
+            episodes.push(Episode {
+                dir: unit.into(),
+                label: format!("Unit {}", k + 1),
+                title: format!("Unit {k}"),
+                words: 1,
+                files,
+                ..Episode::default()
+            });
         }
         let packed = tar.into_inner().unwrap().finish().unwrap();
         std::fs::write(dir.join("pack.tar.gz"), &packed).unwrap();
-        let pack = Pack { url: "pack.tar.gz".into(), sha256: sha(&packed), size: packed.len() as u64, installed_size: 0 };
+        let pack =
+            Pack { url: "pack.tar.gz".into(), sha256: sha(&packed), size: packed.len() as u64, installed_size: 0 };
         let cover = b"not really a jpeg";
         std::fs::write(dir.join("files/cover.jpg"), cover).unwrap();
         let catalog = serde_json::json!({
@@ -860,6 +885,31 @@ pub mod tests {
         assert!(moved.get() > 0);
         assert_eq!(settled.get(), 2, "one from the pack, one on its own");
         assert!(!book.join(".pack.part").exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn resuming_a_book_fetches_only_what_is_missing() {
+        let base = temp("resume");
+        let site_dir = base.join("site");
+        let url = site(&site_dir, &["u01", "u02"], b"ruler picture");
+        let root = base.join("library");
+        sync(&url, &root, 1).unwrap();
+        let book = root.join("en/cambridge/sm/1");
+        let info = read_dir_info(&book).unwrap();
+        // The first unit came before the network went; the pack is gone, so
+        // fetching it again would fail.
+        install_episode(&book, &info.episodes[0], &|_| {}).unwrap();
+        std::fs::remove_file(site_dir.join("pack.tar.gz")).unwrap();
+        let settled = std::cell::Cell::new(0);
+        let step = |s: Step| {
+            if s == Step::Settled {
+                settled.set(settled.get() + 1)
+            }
+        };
+        install_book(&book, &info, &step).unwrap();
+        assert!(info.episodes.iter().all(|e| installed(&book, e)));
+        assert_eq!(settled.get(), 1, "only the missing unit");
         std::fs::remove_dir_all(base).unwrap();
     }
 

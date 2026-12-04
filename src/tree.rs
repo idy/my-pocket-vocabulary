@@ -87,7 +87,11 @@ fn read_children(root: &Path, dir: &Path) -> Vec<Node> {
         .filter_map(|e| read_node(root, &e.path()))
         .collect();
     nodes.sort_by(|a, b| {
-        a.info.order.unwrap_or(i64::MAX).cmp(&b.info.order.unwrap_or(i64::MAX)).then_with(|| crate::natural::compare(&a.path, &b.path))
+        a.info
+            .order
+            .unwrap_or(i64::MAX)
+            .cmp(&b.info.order.unwrap_or(i64::MAX))
+            .then_with(|| crate::natural::compare(&a.path, &b.path))
     });
     nodes
 }

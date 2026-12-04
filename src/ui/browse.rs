@@ -95,7 +95,9 @@ pub fn card(ctx: &mut Ctx, c: &Canvas, node: &Node, (x, y, w, h): (f32, f32, f32
     let color = color_of(&shown, ctx);
     let k = w / 200.0;
     let (pw, ph) = (ctx.pixels(w), ctx.pixels(h));
-    let stamp = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).map(|t| format!("{t:?}")).unwrap_or_default();
+    let stamp = |p: &std::path::Path| {
+        std::fs::metadata(p).and_then(|m| m.modified()).map(|t| format!("{t:?}")).unwrap_or_default()
+    };
     let below = if shown.cover.is_none() { covers_below(&shown) } else { Vec::new() };
     let key = format!(
         "card:{}:{pw}x{ph}:{:02x}{:02x}{:02x}:{}:{}",
@@ -129,7 +131,13 @@ pub fn card(ctx: &mut Ctx, c: &Canvas, node: &Node, (x, y, w, h): (f32, f32, f32
 }
 
 /// The picture under a card's title, `pw`×`ph` pixels.
-fn face(ctx: &mut Ctx, node: &Node, color: Color, (pw, ph): (u32, u32), below: &[std::path::PathBuf]) -> wordbook::images::Pixels {
+fn face(
+    ctx: &mut Ctx,
+    node: &Node,
+    color: Color,
+    (pw, ph): (u32, u32),
+    below: &[std::path::PathBuf],
+) -> wordbook::images::Pixels {
     use wordbook::art;
     let k = pw as f32 / 200.0;
     let radius = CARD_R * k;
@@ -188,7 +196,8 @@ fn screen_for(node: &Node) -> Box<dyn Screen> {
 pub fn stack_to(ctx: &Ctx, unit_path: &str) -> Vec<Box<dyn Screen>> {
     let mut screens: Vec<Box<dyn Screen>> = Vec::new();
     let Some((book_path, dir)) = unit_path.rsplit_once('/') else { return screens };
-    let Some(top) = ctx.tree.iter().find(|n| book_path == n.path || book_path.starts_with(&format!("{}/", n.path))) else {
+    let Some(top) = ctx.tree.iter().find(|n| book_path == n.path || book_path.starts_with(&format!("{}/", n.path)))
+    else {
         return screens;
     };
     let mut node = top.opened();
@@ -678,9 +687,22 @@ impl Screen for UnitList {
                     }
                     None => {
                         widgets::cloud(c, TEXT_X + 12.0, cy, 24.0, cv::PURPLE_DARK);
-                        c.text_mid(&ctx.text, Face::Title, t("download_book"), TEXT_X + 32.0, cy, 21.0, cv::PURPLE_DARK);
-                        let missing: u64 =
-                            book.info.episodes.iter().filter(|e| here(&book, e) == Here::Missing).map(|e| e.size()).sum();
+                        c.text_mid(
+                            &ctx.text,
+                            Face::Title,
+                            t("download_book"),
+                            TEXT_X + 32.0,
+                            cy,
+                            21.0,
+                            cv::PURPLE_DARK,
+                        );
+                        let missing: u64 = book
+                            .info
+                            .episodes
+                            .iter()
+                            .filter(|e| here(&book, e) == Here::Missing)
+                            .map(|e| e.size())
+                            .sum();
                         c.text_right(&ctx.text, Face::Bold, &size(missing), right, cy, 15.0, cv::MUTED);
                     }
                 }
