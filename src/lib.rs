@@ -1,22 +1,22 @@
-//! My Pocket Vocabulary's logic, kept apart from the UI so it can be tested without a
-//! display: the lessons on the card, memory curves, the study history,
-//! the rules of the word challenge, best scores, settings, the TF2 card,
-//! and the audio player it loads at run time.
+//! My Pocket Vocabulary's logic, kept apart from the UI so it can be tested
+//! without a display: the online catalogue and its downloads, the textbook
+//! tree on the card, lessons, practice, progress, settings, the TF2 card,
+//! the power service, and the audio player it loads at run time.
 
-pub mod badges;
-pub mod curve;
-pub mod game;
+pub mod art;
+pub mod catalog;
 pub mod gst;
 pub mod i18n;
 pub mod images;
 pub mod lesson;
 pub mod natural;
 pub mod places;
+pub mod power;
+pub mod practice;
 pub mod progress;
 pub mod rng;
-pub mod scores;
 pub mod settings;
-pub mod stats;
+pub mod tree;
 pub mod volume;
 
 use std::path::PathBuf;
@@ -36,10 +36,9 @@ pub fn local_day(t: i64) -> i64 {
     (t + utc_offset(t)).div_euclid(86_400)
 }
 
-/// Today's local day. `WORDBOOK_DAY_OFFSET` moves it, to try the next days' reviews.
+/// Today's local day.
 pub fn today() -> i64 {
-    let shift: i64 = std::env::var("WORDBOOK_DAY_OFFSET").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-    local_day(now()) + shift
+    local_day(now())
 }
 
 #[cfg(unix)]

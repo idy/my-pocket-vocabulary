@@ -54,6 +54,9 @@ pub struct Controls {
     /// My Pocket Vocabulary does not use.
     any: bool,
     script: Script,
+    /// A script is replayed: the real keyboard, gamepads and handheld
+    /// buttons are ignored, so a stray key cannot change a screenshot.
+    scripted: bool,
     #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
     evdev: evdev::Evdev,
 }
@@ -102,6 +105,7 @@ impl Controls {
             pressed: [false; 14],
             any: false,
             script: Script::parse(&std::env::var("WORDBOOK_SCRIPT").unwrap_or_default()),
+            scripted: std::env::var_os("WORDBOOK_SCRIPT").is_some(),
             #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
             evdev: evdev::Evdev::default(),
         }
@@ -137,7 +141,7 @@ impl Controls {
         let _ = time;
         self.any = false;
         #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
-        {
+        if !self.scripted {
             self.evdev.poll(time);
             self.any |= self.evdev.take_fresh();
         }
@@ -145,6 +149,9 @@ impl Controls {
             let key = unsafe { ffi::GetKeyPressed() };
             if key == 0 {
                 break;
+            }
+            if self.scripted {
+                continue;
             }
             let volume =
                 [K::KEY_EQUAL, K::KEY_MINUS, K::KEY_KP_ADD, K::KEY_KP_SUBTRACT].iter().any(|&k| k as i32 == key);
@@ -157,9 +164,9 @@ impl Controls {
                 _ => b,
             };
             #[allow(unused_mut)]
-            let mut down = Self::keyboard(b) || self.script.down(b, time);
+            let mut down = self.script.down(b, time) || (!self.scripted && Self::keyboard(b));
             #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
-            {
+            if !self.scripted {
                 down |= self.evdev.down(physical);
             }
             let _ = physical;

@@ -1,58 +1,66 @@
 # My Pocket Vocabulary · 我的口袋单词本
 
-My Pocket Vocabulary is a Gizlet app for children learning the words of their textbook, one unit at a time. Each lesson first teaches its new words on cards, then tests every word in a new order. Only test answers reach the memory curve, which brings words back before they are forgotten. Badges, streaks and experience keep it fun. It never goes online.
+My Pocket Vocabulary is a Gizlet app for children learning the words of their textbook, one unit at a time. They pick the language they are learning, then the series, textbook, book and unit, and learn its words three ways: listening on repeat, cards, and spelling on a small keyboard. Textbooks come from an online catalogue at [pocketlibrary.cc](https://pocketlibrary.cc/lingo/pocket-dir.json), made from [idy/lingo](https://github.com/idy/lingo); a book or a single unit downloads to the handheld and is used offline from then on.
 
 <p align="center">
-  <img src="store/screenshots/home.png" width="48%" alt="Home: today's review and the next lesson">&nbsp;
-  <img src="store/screenshots/learn.png" width="48%" alt="A new word's card">
+  <img src="store/screenshots/start.png" width="48%" alt="The start page: continue the unit being learned, or pick a language">&nbsp;
+  <img src="store/screenshots/carousel.png" width="48%" alt="Textbooks as a row of covers that turns in 3D">
   <br>
-  <img src="store/screenshots/quiz.png" width="48%" alt="A test question">&nbsp;
-  <img src="store/screenshots/result.png" width="48%" alt="A lesson's result">
+  <img src="store/screenshots/unit.png" width="48%" alt="A unit and its three modes">&nbsp;
+  <img src="store/screenshots/practice.png" width="48%" alt="Spelling a word on the small keyboard">
 </p>
 
 ## Features
 
-- **Home in three panels**, slid with left and right: Achievements (the streak as a badge to show off), Learn (today's review and the next lesson) and Studying (the unit, what to practise, the memory curve and new words a day).
-- **Learn, then test.** New words are shown one card at a time with their picture, sound, meaning and example. The test that follows asks every word of the lesson, shuffled: picture to word, sound to picture, word to meaning, sentence gap and spelling from letter tiles. A wrong answer shows the right one and the word returns three questions later.
-- **Memory curves**: Ebbinghaus, Leitner boxes, SM-2 or Cram, kept per skill (hear, meaning, spell, use). Changing the curve recounts the whole history.
-- **12 badges**, shown full screen when earned.
-- **Word lists** in the [lesson format](docs/lesson-format.md): the app ships PEP English Grade 3, Unit 4, and reads more units from the TF2 card.
+- **Browse like the textbook.** The start page offers Continue and the languages; below them come series, textbooks, books and units, as the catalogue lays them out. A level with a single choice is skipped. Series and textbooks are covers in a row that turns in 3D; books and units are lists beside the cover.
+- **Download a book or a unit.** A book downloads as one pack, a unit on its own. Every file is checked against the catalogue before it is used, an interrupted download fetches only the units still missing, and a new edition of a book downloads only that book.
+- **Listen** reads each word 1, 2, 3 or 5 times, then its example, round the whole unit. X sets the repeats, the example and a sleep timer. After 8 seconds without a press the screen turns off and the sound goes on; any button lights it again and holding A unlocks it.
+- **Learn** shows a card per word, with its picture, meaning, example and translation, and reads the word.
+- **Practise** reads a word and shows its picture and meaning; it is spelt on a 10-key keyboard holding its letters and look-alike decoys (12 keys for words with more than 8 different letters). Chinese is practised character by character. A word spelt right the first time is learned; slips and hints bring a word back a few words later.
 
 ## Controls
 
 | Handheld | Keyboard | Does |
 | --- | --- | --- |
-| D-pad | Arrows or WASD | Move; left and right slide home and turn cards |
-| A | Enter, K or Space | Start, choose, place a letter |
-| B | Escape, J or Backspace | Back, delete a letter, leave a lesson; quits from home |
-| X | I or Tab | Hint a letter when spelling |
+| D-pad | Arrows or WASD | Move; left and right choose cards, modes and keys |
+| A | Enter, K or Space | Open, download, start, press a key; pause in Listen; hold to unlock |
+| B | Escape, J or Backspace | Back; quits from the start page |
+| X | I or Tab | Textbooks at this unit; Listen settings; a hint when spelling; read the example in Learn |
 | Y | U | Hear the word again |
-| L / R | Q / E | Slide home |
+| L / R | Q / E | Previous and next unit; page through lists |
 | Volume | `-` / `=` | Volume |
 
 `GIZLET_SWAP_AB=1` swaps A and B, as the Launcher does.
 
 ## Build and run
 
-Needs Rust 1.88 or newer. Recordings play through GStreamer when it is installed; without it the app runs silently.
+Needs Rust 1.88 or newer. Recordings play through GStreamer when it is installed; without it the app runs silently. Text is drawn with [rayui](https://github.com/gizlet/rayui)'s fonts: Gizlet Sans from `GIZLET_FONT_DIR` on Gizlet OS, else the faces rayui embeds.
 
 | Command | Does |
 | --- | --- |
 | `./scripts/dev.sh run` | Opens the desktop window |
 | `./scripts/dev.sh test` | Runs the unit tests without raylib, then builds the UI |
 | `./scripts/dev.sh package` | Writes the `.gzl` package to `dist/`; needs zig and `GIZLET_RAYLIB_LIB` (see `scripts/package.sh`) |
-| `tools/screenshots.sh` | Recaptures `store/screenshots` |
+| `tools/screenshots.sh` | Recaptures `store/screenshots` from the online catalogue |
 
-`GIZLET_SAVE_DIR` sets the save folder (default `./save`) and `GIZLET_LANG` the language. For checks without a person, `WORDBOOK_SCRIPT` replays button presses, `WORDBOOK_CAPTURE` saves the screen when they end, `WORDBOOK_RIGHT=1` answers right, `WORDBOOK_SEED` fixes the shuffles and `WORDBOOK_DAY_OFFSET` moves today.
+| Variable | Sets |
+| --- | --- |
+| `GIZLET_SAVE_DIR` | The save folder (default `./save`): settings, `history.jsonl`, `seen.jsonl`, and `library/` when there is no TF2 card |
+| `GIZLET_LANG` | The interface language |
+| `WORDBOOK_CATALOG` | Another catalogue than `https://pocketlibrary.cc/lingo/pocket-dir.json`; `file://` works |
+| `WORDBOOK_TF2` | The TF2 card's folder, instead of looking for it |
+| `WORDBOOK_SCRIPT`, `WORDBOOK_CAPTURE` | Button presses to replay, and where to save the screen when they end. A scripted run opens without focus and ignores the real keys |
+| `WORDBOOK_SEED` | Fixes the shuffles |
+| `WORDBOOK_WINDOW` | The window size, such as `1280x960` |
 
 ## Key files
 
 | Path | Holds |
 | --- | --- |
-| `src/curve.rs`, `src/progress.rs` | Memory curves and the append-only answer history, `history.jsonl` |
-| `src/game.rs` | Choosing words, asking them and grading answers |
-| `src/stats.rs`, `src/badges.rs` | Experience, combos, lessons and badges, `stats.json` |
-| `src/lesson.rs` | Reading lessons |
-| `src/ui/` | The screens: `home.rs`, `level.rs` (a lesson), `badges.rs`, `sheet.rs` |
-| `assets/` | Fonts, badge pictures and the built-in unit |
+| `src/catalog.rs` | Syncing the catalogue and downloading books and units, adapted from My Pocket Library's `online.rs` |
+| `src/tree.rs` | The downloaded folders as language, series, textbook, book and unit |
+| `src/lesson.rs` | Reading a unit's `lesson.json`; the format is in [docs/lesson-format.md](docs/lesson-format.md) |
+| `src/practice.rs`, `src/progress.rs` | The spelling keyboard and rounds; what is learned and seen, appended to `history.jsonl` and `seen.jsonl` |
+| `src/art.rs` | Smooth shapes, shadows and covers drawn in memory |
+| `src/ui/` | The screens: `start.rs`, `browse.rs` (carousel and lists), `unit.rs`, `listen.rs` and `lock.rs`, `learn.rs`, `practice.rs`; `text.rs` draws with rayui's fonts |
 | `gizlet.toml`, `store/` | The Store listing |

@@ -32,131 +32,83 @@ pub fn lang() -> Lang {
 /// Key, English, Chinese.
 pub const TEXTS: &[(&str, &str, &str)] = &[
     ("app", "My Pocket Vocabulary", "我的口袋单词本"),
-    ("tab_badges", "Achievements", "成就"),
-    ("tab_learn", "Learn", "学习"),
-    ("tab_now", "Studying", "正在背"),
-    ("days", "days", "天"),
-    ("streak_sub", "Words every day for {} days", "连续 {} 天每天背单词"),
-    ("streak_none", "Learn today to start a streak", "今天学一课，开始连续打卡"),
-    ("stat_mastered", "Mastered", "已掌握"),
-    ("stat_badges", "Badges", "枚徽章"),
-    ("stat_combo", "Best combo", "最高连击"),
-    ("all_badges", "All badges", "全部徽章"),
-    ("start", "Start", "开始"),
+    ("enter", "Open", "进入"),
+    ("open", "Open", "打开"),
     ("choose", "Choose", "选择"),
-    ("swipe", "Swipe", "滑动"),
-    ("change", "Change", "更换"),
-    ("move", "Move", "移动"),
-    ("quit", "Quit", "退出"),
     ("back", "Back", "返回"),
-    ("done", "Done", "完成"),
-    ("review_title", "Review {} words", "复习 {} 个词"),
-    ("review_sub", "Due today on your memory curve · about {} min", "记忆曲线安排今天到期 · 约 {} 分钟"),
-    ("review_none", "Review done for today", "今天的复习完成了"),
-    ("review_none_sub", "Come back tomorrow to remember them longer", "明天再来，记得更牢"),
-    ("new_n", "{} new words", "新词 {} 个"),
-    ("practice", "Practice", "巩固练习"),
-    ("lesson_sub", "{} · about {} min", "{} · 约 {} 分钟"),
-    ("mistakes_title", "Mistakes · {} words", "错题本 · {} 个词"),
-    ("all_title", "All words · {}", "全部单词 · {} 个"),
-    ("no_unit", "No word lists yet", "还没有词库"),
-    ("no_unit_sub", "Copy lesson folders onto the TF card", "把词库的单元文件夹拷到 TF 卡上"),
-    ("content", "Practice", "默写内容"),
-    ("memory_curve", "Memory curve", "记忆曲线"),
-    ("new_per_day", "New words a day", "每天新词"),
-    ("n_words", "{}", "{} 个"),
-    ("scope_unit", "This unit", "本单元单词"),
-    ("scope_mistakes", "Mistakes", "错题本"),
-    ("scope_all", "All words", "全部单词"),
-    ("scope_unit_sub", "The {} words of {}", "{1} 的 {0} 个词"),
-    ("scope_mistakes_sub", "{} words missed and not yet put right", "答错还没改对的 {} 个词"),
-    ("scope_all_sub", "{} words from every unit, by the memory curve", "所有单元的 {} 个词，按记忆曲线排"),
-    ("choose_unit", "Change unit", "换单元"),
-    ("choose_content", "What to practise", "默写什么"),
-    ("choose_new", "New words a day", "每天学几个新词"),
-    ("recommended", "Recommended, about {} min", "推荐，约 {} 分钟"),
-    ("minutes", "About {} min", "约 {} 分钟"),
-    ("curve_ebbinghaus", "Ebbinghaus", "艾宾浩斯"),
-    ("curve_leitner", "Leitner boxes", "莱特纳盒子"),
-    ("curve_sm2", "SM-2", "SM-2"),
-    ("curve_cram", "Cram", "考前冲刺"),
-    ("about_ebbinghaus", "After the forgetting curve; a miss starts over", "按遗忘曲线安排，答错从头再来"),
-    ("about_leitner", "Five boxes: right moves up, wrong goes back", "五个盒子，答对升一格，答错回第一格"),
-    ("about_sm2", "Gaps grow with how easy each word is", "按每个词答得多轻松，自动拉长间隔"),
-    ("about_cram", "Short gaps, for a test coming soon", "间隔很短，适合考前几天集中复习"),
-    ("days_gaps", "{} days", "{} 天"),
-    ("quit_title", "Leave this lesson?", "要退出这一课吗？"),
-    ("keep_going", "Keep learning", "继续学习"),
-    ("quit_sub", "Answers so far are kept", "已经答过的题会保存"),
-    ("my_badges", "My badges", "我的徽章"),
-    ("show_off", "Full screen", "全屏展示"),
-    ("earned_on", "Earned {}", "{}获得"),
-    ("new_badge", "NEW BADGE", "新 徽 章"),
-    ("badge_label", "MY BADGE", "我 的 徽 章"),
-    ("keep_it", "Keep it", "收下"),
-    ("locked", "Not yet earned", "还没获得"),
-    ("badge_streak3", "Keeping going", "坚持小达人"),
-    ("about_streak3", "Learn 3 days in a row", "连续 3 天每天背单词"),
-    ("badge_combo15", "Combo king", "连击王"),
-    ("about_combo15", "15 right answers in a row", "连续答对 15 题"),
-    ("badge_heard50", "Sharp ears", "顺风耳"),
-    ("about_heard50", "50 listening questions right", "听音题答对 50 次"),
-    ("badge_fast", "Speed star", "速度之星"),
-    ("about_fast", "A lesson at under 4 seconds a question", "一课里平均每题不到 4 秒"),
-    ("badge_cleared", "All put right", "错题清零"),
-    ("about_cleared", "Put every missed word right", "把错题本全部改对"),
-    ("badge_streak7", "A whole week", "全勤一周"),
-    ("about_streak7", "Learn 7 days in a row", "连续 7 天每天背单词"),
-    ("badge_first", "First lesson", "初次登场"),
-    ("about_first", "Finish your first lesson", "完成第一课"),
-    ("badge_unit", "Unit champion", "单元通关"),
-    ("about_unit", "Master every word of a unit", "掌握一个单元的全部单词"),
-    ("badge_spelled50", "Spelling ace", "拼写高手"),
-    ("about_spelled50", "50 spelling questions right", "拼写题答对 50 次"),
-    ("badge_mastered50", "Word collector", "五十词达人"),
-    ("about_mastered50", "Master 50 words", "掌握 50 个单词"),
-    ("badge_perfect", "Perfect lesson", "完美一课"),
-    ("about_perfect", "Every word right the first time", "一课里每题都一次答对"),
-    ("badge_streak30", "A whole month", "月度坚持"),
-    ("about_streak30", "Learn 30 days in a row", "连续 30 天每天背单词"),
-    ("prompt_to_word", "What is this?", "这是什么？"),
-    ("prompt_listen", "Listen and pick the picture", "听一听，选出图片"),
-    ("prompt_listen_word", "Listen and pick the word", "听一听，选出单词"),
-    ("prompt_to_meaning", "Pick the meaning", "选出它的意思"),
-    ("prompt_cloze", "Fill the gap", "选词填空"),
-    ("prompt_spell", "Spell this word", "拼出这个单词"),
-    ("praise1", "Great!", "太棒了！"),
-    ("praise2", "Right!", "答对了！"),
-    ("praise3", "Well done!", "真厉害！"),
-    ("praise4", "Perfect!", "完全正确！"),
-    ("combo_n", "{} in a row!", "{} 连对！"),
-    ("answer_is", "The answer", "正确答案"),
-    ("next", "Next", "继续"),
-    ("got_it", "Got it", "知道了"),
-    ("new_word", "New word", "新词"),
-    ("learn_n", "New word {}/{}", "新词 {}/{}"),
-    ("turn_page", "Page", "翻页"),
-    ("next_card", "Next", "下一个"),
-    ("start_test", "Start the test", "开始测一测"),
-    ("learned_title", "All learned!", "新词学完了！"),
-    ("learned_sub", "{} new words learned. Now test all {} words", "学了 {} 个新词，下面把 {} 个词都测一测"),
-    ("remember", "Got it", "记住了"),
-    ("listen", "Listen", "再听"),
-    ("sound", "Sound", "发音"),
-    ("place", "Place", "放字母"),
-    ("delete", "Delete", "删除"),
-    ("letters", "Letters", "选字母"),
+    ("quit", "Quit", "退出"),
+    ("ok", "OK", "确定"),
+    ("page", "Page", "翻页"),
+    ("continue", "Continue", "继续"),
+    ("learned_total", "{} learned", "学会 {} 个"),
+    ("learned_of", "Learned {} / {}", "学会 {} / {}"),
+    ("n_textbooks", "{} textbooks", "{} 套教材"),
+    ("n_books", "{} books", "{} 册"),
+    ("n_units", "{} units", "{} 个单元"),
+    ("n_lessons", "{} lessons", "{} 课"),
+    ("n_words", "{} words", "{} 个词"),
+    ("n_chars", "{} characters", "{} 个字"),
+    ("syncing", "Getting the textbooks…", "正在获取教材目录…"),
+    ("not_synced", "Connect to the internet to get the textbooks", "连上网络，获取教材目录"),
+    ("try_again", "Try again", "再试一次"),
+    ("no_textbooks", "No textbooks yet", "还没有教材"),
+    ("download_book", "Download the whole book", "下载整册"),
+    ("downloading", "Downloading…", "正在下载…"),
+    ("waiting", "Waiting", "等待中"),
+    ("download", "Download", "下载"),
+    ("learn_unit", "Learn this unit", "学这个单元"),
+    ("now", "Now", "在学"),
+    ("downloaded_mark", "Downloaded", "已下载"),
+    ("updating", "Updating", "更新中"),
+    ("start_mode", "Start", "开始"),
+    ("listen", "Listen", "熏听"),
+    ("learn", "Learn", "学习"),
+    ("practice", "Practice", "练习"),
+    ("seen_of", "Seen {} / {}", "看过 {} / {}"),
+    ("not_seen", "Not seen yet", "还没看过"),
+    ("not_practised", "Not practised yet", "还没练过"),
+    ("prev_unit", "Previous", "上一单元"),
+    ("next_unit", "Next", "下一单元"),
+    ("pick_textbook", "Textbooks", "选教材"),
+    ("unit_missing", "This unit is not downloaded yet", "这个单元还没下载"),
+    ("pause", "Pause", "暂停"),
+    ("play", "Play", "播放"),
+    ("other_word", "Word", "换词"),
+    ("hear_again", "Hear again", "再听"),
+    ("settings", "Settings", "设置"),
+    ("listen_settings", "Listen settings", "熏听设置"),
+    ("reps", "Read each word", "每个词读"),
+    ("reps_n", "{} times", "{} 遍"),
+    ("read_example", "Read the example", "读例句"),
+    ("yes_read", "Read", "读"),
+    ("no_read", "Skip", "不读"),
+    ("timer", "Stop after", "定时关闭"),
+    ("timer_off", "Off", "关"),
+    ("timer_n", "{} min", "{} 分钟"),
+    ("adjust", "Change", "调整"),
+    ("unlock_hint", "Hold A to unlock", "按住 A 解锁"),
+    ("locked", "The screen is off and the words go on", "屏幕已关，声音继续播放"),
+    ("timer_done", "Time is up", "定时到了"),
+    ("no_power", "The screen cannot be turned off here", "这台掌机关不了屏幕，屏幕会一直亮着"),
+    ("read_word", "Word", "读单词"),
+    ("read_sentence", "Example", "读例句"),
+    ("learn_done", "All seen!", "学完了！"),
+    ("all_seen", "You have seen all {} words", "{} 个词都看过了"),
+    ("go_practice", "Practice", "去练习"),
+    ("see_again", "See again", "再看一遍"),
+    ("press", "Press", "按下"),
+    ("move", "Move", "移动"),
     ("hint", "Hint", "提示"),
-    ("today_review", "Today's review", "今日复习"),
-    ("lesson_done", "Lesson complete!", "本课完成！"),
-    ("result_sub", "{} · {} words", "{} · {} 个词"),
-    ("xp", "XP", "经验"),
-    ("first_try", "First try", "一次答对"),
-    ("time", "Time", "用时"),
-    ("streak_up", "{}-day streak!", "连续 {} 天！"),
-    ("nothing_review", "Nothing to review today. Well done!", "今天没有要复习的词，真棒！"),
-    ("nothing_mistakes", "No mistakes. Great!", "错题本是空的，真棒！"),
-    ("nothing_here", "No words here yet", "这里还没有单词"),
+    ("result_3", "Brilliant!", "太棒了！"),
+    ("result_2", "Well done!", "不错哦！"),
+    ("result_1", "Keep practising!", "再练练！"),
+    ("first_right", "Right the first time: {} / {}", "一次拼对 {} / {}"),
+    ("to_practise", "Practise these again", "要多练的"),
+    ("practise_again", "Again", "再练一次"),
+    ("nothing_to_practise", "This unit has nothing to spell", "这个单元没有可以拼的词"),
+    ("offline", "No connection", "连不上网络"),
+    ("no_space", "The card needs {} MB more", "存储卡空间不够，还差 {} MB"),
+    ("broken", "A download went wrong; try again", "下载出错了，请再试一次"),
     ("volume", "Volume", "音量"),
     ("no_player", "Recordings need GStreamer", "播放发音需要 GStreamer"),
 ];
@@ -212,36 +164,13 @@ pub fn fill_in(pattern: &str, args: &[&dyn std::fmt::Display]) -> String {
     out
 }
 
-/// The year, month and day of a day counted from 1970-01-01.
-pub fn civil(day: i64) -> (i64, u32, u32) {
-    let z = day + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (yoe + era * 400 + (m <= 2) as i64, m, d)
-}
-
-/// A day as `11 月 30 日` or `Nov 30`.
-pub fn date(day: i64) -> String {
-    let (_, m, d) = civil(day);
-    match lang() {
-        Lang::Zh => format!("{m} 月 {d} 日"),
-        Lang::En => {
-            const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-            format!("{} {d}", MONTHS[(m as usize - 1) % 12])
-        }
+/// A size in bytes as `840 KB` or `2.2 MB`.
+pub fn size(bytes: u64) -> String {
+    if bytes >= 1_000_000 {
+        format!("{:.1} MB", bytes as f64 / 1e6)
+    } else {
+        format!("{} KB", (bytes / 1000).max(1))
     }
-}
-
-/// A unit's short name from its lesson ID: `.../u04` is `Unit 4`.
-pub fn unit_label(id: &str) -> Option<String> {
-    let last = id.rsplit('/').next()?;
-    let n: u32 = last.strip_prefix('u').or_else(|| last.strip_prefix("unit"))?.parse().ok()?;
-    Some(format!("Unit {n}"))
 }
 
 #[cfg(test)]
@@ -252,7 +181,7 @@ mod tests {
     fn chooses_text() {
         assert_eq!(lang_from(Some("zh-CN")), Lang::Zh);
         assert_eq!(lang_from(Some("en")), Lang::En);
-        assert_eq!(text(Lang::Zh, "tab_learn"), "学习");
+        assert_eq!(text(Lang::Zh, "listen"), "熏听");
         assert_eq!(text(Lang::En, "nope"), "nope");
         let mut keys: Vec<&str> = TEXTS.iter().map(|(k, ..)| *k).collect();
         let n = keys.len();
@@ -262,13 +191,12 @@ mod tests {
     }
 
     #[test]
-    fn fills_and_dates() {
+    fn fills_and_sizes() {
         assert_eq!(fill_in("{1} 的 {0} 个词", &[&12, &"Unit 4"]), "Unit 4 的 12 个词");
-        assert_eq!(fill_in("{} · about {} min", &[&"We", &4]), "We · about 4 min");
+        assert_eq!(fill_in("{} / {}", &[&6, &10]), "6 / 10");
         assert_eq!(fill_in("{x} {}", &[]), "{x} {}");
-        assert_eq!(civil(0), (1970, 1, 1));
-        assert_eq!(civil(20_788), (2026, 12, 1));
-        assert_eq!(unit_label("cn-pep-english-3a-2012/u04").as_deref(), Some("Unit 4"));
-        assert_eq!(unit_label("nce1/lesson-3"), None);
+        assert_eq!(size(2_191_667), "2.2 MB");
+        assert_eq!(size(242_096), "242 KB");
+        assert_eq!(size(12), "1 KB");
     }
 }

@@ -1,6 +1,6 @@
 # My Pocket Vocabulary
 
-A Gizlet app for children to learn a textbook unit's words: learn on cards, then test, with a memory curve. Setup, controls and key files are in [README.md](README.md).
+A Gizlet app for children to learn their textbook's words, unit by unit: textbooks from an online catalogue at pocketlibrary.cc, made by idy/lingo, and three modes (Listen, Learn, Practise). Setup, controls and key files are in [README.md](README.md).
 
 ## Commands
 
@@ -16,7 +16,11 @@ Run from the repository root. `./scripts/dev.sh test` must pass before each comm
 
 ## Project rules
 
-- Learning cards never write to the history; only test answers do.
-- `history.jsonl` is append-only and never drops a record. Sense IDs from `lesson.json` key the progress.
-- The style is D, bright: white page, flat colour blocks, solid buttons with a darker edge. Colours live in `src/ui/canvas.rs`.
-- Keep `docs/lesson-format.md` in step with `src/lesson.rs`.
+- The app ships no word lists. Textbook content comes from idy/lingo through `https://pocketlibrary.cc/lingo/pocket-dir.json`; fix content there, not here.
+- Downloading follows My Pocket Library's `online.rs`: a unit is used only after every file matches the catalogue's SHA-256 and its `.pocket-installed` stamp is written. Syncing never deletes what is downloaded.
+- The levels come from the catalogue: never hard-code series, textbooks or how many levels there are. A level with one choice is skipped.
+- Listen and Learn never write to the history; only Practice does, one record per word's first try.
+- `history.jsonl` and `seen.jsonl` are append-only and never drop a record. Sense IDs from `lesson.json` key the progress.
+- The look follows the approved web prototype: a white page, shaded colour blocks with a darker edge, a white gap and a colour ring round the chosen tile, and the 3D carousel of My Pocket Library. Colours live in `src/ui/canvas.rs`; smooth shapes are drawn through `src/art.rs`.
+- Text is drawn with rayui's fonts through `src/ui/text.rs` (Gizlet Sans on Gizlet OS); sizes are em sizes, as in the prototype's CSS. Do not bundle fonts.
+- Keep `docs/lesson-format.md` in step with `src/lesson.rs`, `src/tree.rs` and `src/catalog.rs`.

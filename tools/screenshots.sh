@@ -1,27 +1,38 @@
 #!/bin/sh
 # tools/screenshots.sh: captures the Store screenshots from a desktop build,
-# with the built-in unit and the Chinese UI, into store/screenshots. Each
-# shot replays button presses; WORDBOOK_RIGHT=1 answers every question right.
+# in the Chinese UI, into store/screenshots. It starts from an empty save
+# folder, downloads Super Minds Level 1 from the online catalogue (set
+# WORDBOOK_CATALOG to use another), chooses Unit 1, then replays button
+# presses for each shot. Set GIZLET_FONT_DIR to a Runtime's share/fonts for
+# Gizlet Sans, as on the handheld; without it rayui's bundled faces are used.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 cargo build --locked
-out=store/screenshots
-mkdir -p "$out"
-shot() {
-    GIZLET_SAVE_DIR="$1" GIZLET_LANG=zh-CN WORDBOOK_SEED=7 WORDBOOK_RIGHT=1 \
-        WORDBOOK_SCRIPT="$3" WORDBOOK_CAPTURE="$out/$2.png" ./target/debug/wordbook
+out=$root/store/screenshots
+save=$(mktemp -d)
+trap 'rm -rf "$save"' EXIT
+mkdir -p "$out" "$save/card"
+run() {
+    GIZLET_SAVE_DIR="$save" WORDBOOK_TF2="$save/card" GIZLET_LANG=zh-CN WORDBOOK_SEED=7 \
+        WORDBOOK_SCRIPT="$2" WORDBOOK_CAPTURE="$1" ./target/debug/wordbook
 }
-# A opens the lesson, five more turn the cards, then A to the ready page and A to the test.
-learn="Down A A A A A A A A"
-# Then each question: A answers, A goes on.
-answers="A A A A A A A A A A A A"
-shot "$(mktemp -d)" learn "Down A A"
-shot "$(mktemp -d)" quiz "$learn wait:0.3"
-shot "$(mktemp -d)" result "$learn $answers wait:1.5"
-played=$(mktemp -d)
-shot "$played" badge "$learn $answers wait:1 A wait:1.2"
-shot "$played" home "wait:0.5"
-shot "$played" studying "Right wait:0.6"
-shot "$played" achievements "Left wait:0.6"
+shot() {
+    run "$out/$1.png" "$2"
+}
+# Fetch the catalogue first, so the presses below find the screens they expect.
+run "$save/sync.png" "wait:15"
+[ -d "$save/card/lingo/en/cambridge/super-minds/1" ] || { echo "the catalogue did not arrive" >&2; exit 1; }
+# From the start page: English, Cambridge English, Super Minds, Level 1.
+to_level="A wait:1 Right wait:0.8 A wait:1 A wait:1 Down A wait:1.2"
+# Download the whole book from its first row.
+shot units "wait:2 $to_level A wait:30"
+# Unit 1 becomes the unit to continue.
+shot unit "wait:2 $to_level Down A wait:1.5"
+shot start "wait:1.5"
+shot carousel "wait:1 Right wait:0.6 A wait:1 Right wait:0.6 A wait:1.5"
+shot listen "wait:1 A wait:1 A wait:2.5"
+shot learn "wait:1 A wait:1 Right A wait:1.5"
+# Two letters typed with hints.
+shot practice "wait:1 A wait:1 Right Right A wait:1.2 X A wait:0.5 X A wait:1"
 echo "$out"
