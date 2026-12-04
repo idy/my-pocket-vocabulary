@@ -1,6 +1,6 @@
 id = "io.gizlet.lingo"
 name = "My Pocket Vocabulary"
-version = "0.2.0"
+version = "0.2.1"
 kind = "app"
 category = "app"
 subcategories = ["learning"]
@@ -37,7 +37,7 @@ actions = { zh-CN = "移动；左右选卡片、模式和按键" }
 
 [[controls]]
 button = "a"
-action = "Open, download, start or press a key; pause when listening; hold to unlock"
+action = "Open, download, start, press a key; hold to unlock"
 actions = { zh-CN = "打开、下载、开始、按下按键；熏听时暂停；按住解锁" }
 
 [[controls]]
@@ -47,7 +47,7 @@ actions = { zh-CN = "返回；在开始页退出" }
 
 [[controls]]
 button = "x"
-action = "Choose the textbook; listening settings; a hint when spelling"
+action = "Textbooks; listening settings; a hint when spelling"
 actions = { zh-CN = "选教材；熏听设置；拼写时提示" }
 
 [[controls]]
