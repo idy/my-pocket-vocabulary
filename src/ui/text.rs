@@ -30,12 +30,16 @@ pub struct Text {
     scale: f32,
 }
 
-const SIZE: f32 = 48.0;
+/// The size the Latin faces are rasterized at, large enough for the 72-unit
+/// letters on the start page; and the fallback's, which holds many more
+/// characters.
+const SIZE: f32 = 80.0;
+const FALLBACK_SIZE: f32 = 64.0;
 
 fn latin() -> Vec<i32> {
     let mut cps: Vec<i32> = (32..127).collect();
     cps.extend(160..256);
-    cps.extend(['…', '·', '–', '—', '‘', '’', '“', '”', '•', '→', '←', '↑', '↓'].iter().map(|&c| c as i32));
+    cps.extend(['…', '·', '–', '—', '‘', '’', '“', '”', '•', '→', '←', '↑', '↓', '›', '‹', '★', '×'].iter().map(|&c| c as i32));
     cps
 }
 
@@ -107,7 +111,7 @@ impl Text {
             if self.fallback.glyphCount > 0 {
                 ffi::UnloadFont(self.fallback);
             }
-            self.fallback = load(&self.fallback_path, (SIZE * self.scale).round() as i32, &mut cps);
+            self.fallback = load(&self.fallback_path, (FALLBACK_SIZE * self.scale).round() as i32, &mut cps);
         }
     }
 
