@@ -1,38 +1,69 @@
-# Lesson format
+# Textbooks and lessons
 
-A lesson is one textbook unit: a folder holding `lesson.json` and the
-pictures and recordings it names. My Pocket Vocabulary reads every lesson
-below its library folder, up to six folders deep: the units it ships with in
-`assets/library`, and those on the TF2 card wherever it is mounted. A lesson
-on the card with the same `id` as a built-in one is skipped.
+My Pocket Vocabulary learns from textbooks published by
+[idy/lingo](https://github.com/idy/lingo) at
+`https://pocketlibrary.cc/lingo/pocket-dir.json`. The app downloads them into
+`lingo/` in its library folder (the TF2 card, else `library/` in the save
+folder) and uses them from there, offline.
+
+## On the handheld
 
 ```
-lessons/cn-pep-english-3a-2012/u04/
-  lesson.json
-  audio/duck.mp3
-  audio/duck-sentence.mp3
-  images/duck.jpg
-books/cn-pep-english-3a-2012.json
+<library>/lingo/
+  en/                          a language
+    .pocket-dir.json
+    cambridge/                 a series
+      .pocket-dir.json
+      super-minds/             a textbook
+        .pocket-dir.json
+        cover.jpg
+        1/                     a book, the unit of download
+          .pocket-dir.json
+          u01/                 a unit
+            .pocket-installed
+            lesson.json
+            ruler.mp3  ruler.example.mp3  ruler.jpg  …
 ```
+
+The folders and their order come from the catalogue; the app shows them as
+they are, skipping a level that holds a single folder. A folder whose
+`.pocket-dir.json` lists `episodes` is a book; its units are the folders the
+episodes name. A unit is in use once its `.pocket-installed` stamp is written, after
+every file has been checked against the catalogue.
+
+## .pocket-dir.json
+
+```json
+{"title": {"zh-Hans": "剑桥英语", "en": "Cambridge English"}, "order": 2, "color": "#2563EB"}
+```
+
+| Field | Rules |
+| --- | --- |
+| `title` | By interface language; `zh-Hans` at least |
+| `order` | The place among its siblings, from 1 |
+| `color` | `#RRGGBB`, the card's colour; a folder without one takes its parent's |
+| `language` | On a language's folder: the language learned, such as `en` or `zh-Hans` |
+| `id`, `edition`, `pack`, `episodes` | On a book: written by the app from the catalogue |
+
+A folder may hold `cover.jpg`, a 3:4 picture without text, shown on its card.
 
 ## lesson.json
 
 ```json
 {
   "schema_version": 1,
-  "id": "cn-pep-english-3a-2012/u04",
-  "book_id": "cn-pep-english-3a-2012",
-  "title": "We love animals",
+  "id": "cambridge-super-minds-1-2e/u01",
+  "title": "At school",
   "target_language": "en",
   "prompt_language": "zh-Hans",
   "entries": [
     {
-      "id": "en.duck.animal",
-      "headword": "duck",
-      "meaning": "鸭子",
-      "example": {"text": "The duck is in the pond.", "translation": "鸭子在池塘里。", "audio": "audio/duck-sentence.mp3"},
-      "audio": "audio/duck.mp3",
-      "image": "images/duck.jpg"
+      "id": "en.ruler.measuring-tool",
+      "headword": "ruler",
+      "meaning": "尺子",
+      "audio": "ruler.mp3",
+      "image": "ruler.jpg",
+      "example": {"text": "My ruler is blue.", "translation": "我的尺子是蓝色的。", "audio": "ruler.example.mp3"}
     }
   ]
 }
@@ -41,24 +72,22 @@ books/cn-pep-english-3a-2012.json
 | Field | Rules |
 | --- | --- |
 | `schema_version` | `1` |
-| `id` | The lesson's stable ID. A last part of `u4`, `u04` or `unit4` is shown as `Unit 4` |
-| `book_id` | The book: its title is read from `books/<book_id>.json` in a folder above the lesson, when there is one |
+| `id` | The book's ID and the unit's folder |
 | `title` | The unit's title |
-| `target_language`, `prompt_language` | Language tags of the words and of their meanings |
-| `entries[].id` | The sense's stable ID. Progress is kept under it, so keep it when fixing a picture or a recording |
-| `entries[].headword` | The word or phrase |
+| `target_language`, `prompt_language` | Language tags of the words and of their meanings. A `zh` target is practised character by character |
+| `entries[].id` | The sense's stable ID. What is learned is kept under it, so it survives a new edition of the book |
+| `entries[].headword` | The word, phrase or character |
 | `entries[].meaning` | Its meaning in the prompt language |
 | `entries[].example` | Optional: `text`, its `translation` and its `audio` |
-| `entries[].audio`, `entries[].image` | Optional paths inside the lesson folder, `/`-separated, never leaving it. MP3 or Ogg; JPEG or PNG |
+| `entries[].audio`, `entries[].image` | Optional file names in the unit's folder. MP3 or Ogg; JPEG or PNG |
 
-Questions use what a word has: a picture for picking it by picture, a
-recording for listening, an example containing the word for filling the
-gap, and 2 to 14 letters for spelling.
+Entries with the same `id` as an earlier one are skipped. Practice asks the
+entries whose headword has a letter (or, in Chinese, a Han character) to type.
 
-## books/<book_id>.json
+## Progress
 
-```json
-{"id": "cn-pep-english-3a-2012", "title": "人教版 PEP 英语 三年级上册"}
-```
-
-Other fields are ignored.
+`history.jsonl` in the save folder keeps one record per practised word, by
+its sense ID: `s` is `spell`, `g` is `good` when it was spelt right the first
+time and `again` otherwise. A word is learned when its latest record is
+`good`. `seen.jsonl` lists the sense IDs shown in Learn. Both files are only
+ever appended to.

@@ -1,117 +1,24 @@
-//! The study history: one JSON line per answer in `history.jsonl` in the
-//! save folder, appended and never rewritten. Each word's state is folded
-//! from it with the chosen memory curve, so changing the curve loses
-//! nothing. Four skills are counted apart: hearing a word, knowing its
-//! meaning, spelling it and using it in a sentence. A miss at a skill marks
-//! the word weak at it until it is answered right there again.
+//! What the learner has done, in the save folder, both files appended and
+//! never rewritten:
 //!
-//! An answer moves the word on its curve when the word is new or due;
-//! answering it again before then is practice, except that a miss always
-//! brings it back.
+//! - `history.jsonl`: one JSON line per practice answer, the same records
+//!   earlier versions wrote. A practice round records each word once: right
+//!   when it was spelled without a slip or a hint the first time it came.
+//!   A word is learned when its latest spelling record is right; records
+//!   of earlier versions count the same way.
+//! - `seen.jsonl`: a line the first time a word's card is shown in Learn.
+//!
+//! Progress is kept by sense ID, so it survives a new edition of a unit.
 
-use crate::curve::{Card, Curve, Grade};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
-pub const FILE: &str = "history.jsonl";
-/// Reviews remembered in a row from which a word counts as mastered.
-pub const MASTERED_REPS: u32 = 4;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Skill {
-    Hear,
-    Meaning,
-    Spell,
-    Use,
-}
-
-impl Skill {
-    pub const ALL: [Skill; 4] = [Skill::Hear, Skill::Meaning, Skill::Spell, Skill::Use];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Skill::Hear => "hear",
-            Skill::Meaning => "meaning",
-            Skill::Spell => "spell",
-            Skill::Use => "use",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Skill> {
-        Skill::ALL.into_iter().find(|k| k.name() == s)
-    }
-
-    pub fn index(self) -> usize {
-        self as usize
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stage {
-    New,
-    Learning,
-    Mastered,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct WordState {
-    pub card: Card,
-    pub tries: [u32; 4],
-    pub right: [u32; 4],
-    pub weak: [bool; 4],
-    pub misses: u32,
-    pub first_day: Option<i64>,
-    pub last_day: i64,
-}
-
-impl WordState {
-    pub fn seen(&self) -> bool {
-        self.first_day.is_some()
-    }
-
-    pub fn due_on(&self, day: i64) -> bool {
-        self.seen() && self.card.due <= day
-    }
-
-    pub fn weak_any(&self) -> bool {
-        self.weak.iter().any(|&w| w)
-    }
-
-    pub fn stage(&self) -> Stage {
-        match (self.seen(), self.card.reps >= MASTERED_REPS) {
-            (false, _) => Stage::New,
-            (true, true) => Stage::Mastered,
-            (true, false) => Stage::Learning,
-        }
-    }
-
-    /// How well a skill is known, from 0 to 1; a half when never tried.
-    pub fn skill_score(&self, skill: Skill) -> f32 {
-        let i = skill.index();
-        (self.right[i] as f32 + 1.0) / (self.tries[i] as f32 + 2.0)
-    }
-
-    pub fn answer(&mut self, curve: Curve, skill: Skill, grade: Grade, day: i64) {
-        let counts = !self.seen() || self.card.due <= day || grade == Grade::Again;
-        self.first_day.get_or_insert(day);
-        self.last_day = day;
-        let i = skill.index();
-        self.tries[i] += 1;
-        if grade == Grade::Again {
-            self.weak[i] = true;
-            self.misses += 1;
-        } else {
-            self.right[i] += 1;
-            self.weak[i] = false;
-        }
-        if counts {
-            self.card.review(curve, grade, day);
-        }
-    }
-}
+pub const HISTORY: &str = "history.jsonl";
+pub const SEEN: &str = "seen.jsonl";
+pub const SPELL: &str = "spell";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Record {
@@ -119,14 +26,14 @@ pub struct Record {
     pub t: i64,
     /// Local day.
     pub d: i64,
-    /// The word's ID.
+    /// The sense ID.
     pub id: String,
     /// The lesson it was asked from.
     #[serde(default)]
     pub l: String,
-    /// The skill.
+    /// The skill: `spell` for practice; earlier versions also wrote others.
     pub s: String,
-    /// The grade.
+    /// The grade: `again`, `hard`, `good` or `easy`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub g: Option<String>,
     /// Right or not, in records written before grades.
@@ -138,141 +45,110 @@ pub struct Record {
 }
 
 impl Record {
-    pub fn grade(&self) -> Option<Grade> {
-        match (&self.g, self.ok) {
-            (Some(g), _) => Grade::parse(g),
-            (None, Some(true)) => Some(Grade::Good),
-            (None, Some(false)) => Some(Grade::Again),
+    /// Right or wrong, when the record says.
+    pub fn right(&self) -> Option<bool> {
+        match (self.g.as_deref(), self.ok) {
+            (Some("again"), _) => Some(false),
+            (Some("hard" | "good" | "easy"), _) => Some(true),
+            (None, ok) => ok,
             _ => None,
         }
     }
 }
 
-/// What was done on one day.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Day {
-    pub answers: u32,
-    pub right: u32,
-    /// Words met for the first time.
-    pub new: u32,
+#[derive(Serialize, Deserialize)]
+struct Seen {
+    t: i64,
+    id: String,
 }
 
 #[derive(Default)]
 pub struct Progress {
-    file: Option<File>,
-    curve: Curve,
-    records: Vec<Record>,
-    pub words: HashMap<String, WordState>,
-    pub days: BTreeMap<i64, Day>,
+    history: Option<File>,
+    seen_file: Option<File>,
+    /// Each sense's latest spelling result.
+    spelled: HashMap<String, bool>,
+    seen: HashSet<String>,
+}
+
+fn open_append(path: &Path) -> io::Result<(File, String)> {
+    let text = std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    if !text.is_empty() && !text.ends_with('\n') {
+        file.write_all(b"\n")?;
+    }
+    Ok((file, text))
 }
 
 impl Progress {
-    /// Reads the history in `save` and opens it for appending.
-    pub fn open(save: &Path, curve: Curve) -> io::Result<Progress> {
+    /// Reads the files in `save` and opens them for appending.
+    pub fn open(save: &Path) -> io::Result<Progress> {
         std::fs::create_dir_all(save)?;
-        let path = save.join(FILE);
-        let text = std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-        let mut p = Progress { curve, ..Progress::default() };
+        let mut p = Progress::default();
+        let (file, text) = open_append(&save.join(HISTORY))?;
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             match serde_json::from_str::<Record>(line) {
-                Ok(r) => p.records.push(r),
+                Ok(r) => p.apply(&r),
                 Err(e) => eprintln!("wordbook: skipping a history line: {e}"),
             }
         }
-        p.fold();
-        let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
-        if !text.is_empty() && !text.ends_with('\n') {
-            file.write_all(b"\n")?;
-        }
-        p.file = Some(file);
+        p.history = Some(file);
+        let (file, text) = open_append(&save.join(SEEN))?;
+        p.seen.extend(text.lines().filter_map(|l| serde_json::from_str::<Seen>(l).ok()).map(|s| s.id));
+        p.seen_file = Some(file);
         Ok(p)
     }
 
-    fn fold(&mut self) {
-        self.words.clear();
-        self.days.clear();
-        let records = std::mem::take(&mut self.records);
-        for r in &records {
-            self.apply(r);
-        }
-        self.records = records;
-    }
-
     fn apply(&mut self, r: &Record) {
-        let (Some(skill), Some(grade)) = (Skill::parse(&r.s), r.grade()) else { return };
-        let word = self.words.entry(r.id.clone()).or_default();
-        let day = self.days.entry(r.d).or_default();
-        if !word.seen() {
-            day.new += 1;
-        }
-        word.answer(self.curve, skill, grade, r.d);
-        day.answers += 1;
-        day.right += (grade != Grade::Again) as u32;
-    }
-
-    pub fn curve(&self) -> Curve {
-        self.curve
-    }
-
-    /// Schedules every word again with another curve.
-    pub fn set_curve(&mut self, curve: Curve) {
-        if curve != self.curve {
-            self.curve = curve;
-            self.fold();
+        if r.s == SPELL {
+            if let Some(right) = r.right() {
+                self.spelled.insert(r.id.clone(), right);
+            }
         }
     }
 
-    /// Records an answer and writes it to the history.
-    #[allow(clippy::too_many_arguments)]
-    pub fn record(
-        &mut self,
-        id: &str,
-        lesson: &str,
-        skill: Skill,
-        grade: Grade,
-        mode: &str,
-        t: i64,
-        day: i64,
-    ) -> io::Result<()> {
+    pub fn learned(&self, id: &str) -> bool {
+        self.spelled.get(id).copied().unwrap_or(false)
+    }
+
+    pub fn learned_count(&self) -> usize {
+        self.spelled.values().filter(|&&r| r).count()
+    }
+
+    pub fn seen(&self, id: &str) -> bool {
+        self.seen.contains(id)
+    }
+
+    /// Records a word of a practice round.
+    pub fn record_practice(&mut self, id: &str, lesson: &str, right: bool, now: i64, day: i64) -> io::Result<()> {
         let r = Record {
-            t,
+            t: now,
             d: day,
-            id: id.into(),
-            l: lesson.into(),
-            s: skill.name().into(),
-            g: Some(grade.name().into()),
+            id: id.to_string(),
+            l: lesson.to_string(),
+            s: SPELL.into(),
+            g: Some(if right { "good" } else { "again" }.into()),
             ok: None,
-            m: mode.into(),
+            m: "practice".into(),
         };
-        self.apply(&r);
-        if let Some(f) = &mut self.file {
-            let mut line = serde_json::to_string(&r).map_err(io::Error::other)?;
-            line.push('\n');
-            f.write_all(line.as_bytes())?;
+        if let Some(f) = self.history.as_mut() {
+            writeln!(f, "{}", serde_json::to_string(&r).map_err(io::Error::other)?)?;
             f.flush()?;
         }
-        self.records.push(r);
+        self.apply(&r);
         Ok(())
     }
 
-    pub fn word(&self, id: &str) -> WordState {
-        self.words.get(id).cloned().unwrap_or_default()
-    }
-
-    pub fn day(&self, day: i64) -> Day {
-        self.days.get(&day).copied().unwrap_or_default()
-    }
-
-    /// Days in a row with answers, up to today, or up to yesterday while
-    /// today has none yet.
-    pub fn streak(&self, today: i64) -> u32 {
-        let mut day = if self.day(today).answers > 0 { today } else { today - 1 };
-        let mut n = 0;
-        while self.day(day).answers > 0 {
-            n += 1;
-            day -= 1;
+    /// Notes that a word's card was shown.
+    pub fn mark_seen(&mut self, id: &str, now: i64) -> io::Result<()> {
+        if !self.seen.insert(id.to_string()) {
+            return Ok(());
         }
-        n
+        if let Some(f) = self.seen_file.as_mut() {
+            writeln!(f, "{}", serde_json::to_string(&Seen { t: now, id: id.to_string() }).map_err(io::Error::other)?)?;
+            f.flush()?;
+        }
+        Ok(())
     }
 }
 
@@ -281,49 +157,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn practice_does_not_move_a_word_early() {
-        let mut w = WordState::default();
-        w.answer(Curve::Ebbinghaus, Skill::Meaning, Grade::Good, 10);
-        assert_eq!((w.card.due, w.stage()), (11, Stage::Learning));
-        w.answer(Curve::Ebbinghaus, Skill::Spell, Grade::Good, 10);
-        assert_eq!((w.card.due, w.right), (11, [0, 1, 1, 0]));
-        w.answer(Curve::Ebbinghaus, Skill::Spell, Grade::Again, 10);
-        assert_eq!((w.card.due, w.weak, w.misses), (10, [false, false, true, false], 1));
-        assert!(w.skill_score(Skill::Spell) < w.skill_score(Skill::Meaning));
-        w.answer(Curve::Ebbinghaus, Skill::Spell, Grade::Good, 10);
-        assert!(!w.weak_any());
-        assert_eq!(w.card.due, 11);
-    }
-
-    #[test]
-    fn logs_reopens_and_refolds() {
+    fn keeps_and_reads_back_progress_with_old_records() {
         let save = std::env::temp_dir().join(format!("wordbook-progress-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&save);
-        let mut p = Progress::open(&save, Curve::Ebbinghaus).unwrap();
-        for (k, day) in [10, 11, 13, 17].into_iter().enumerate() {
-            p.record("a", "pep/u04", Skill::Meaning, Grade::Good, "mixed", 100 + k as i64, day).unwrap();
-        }
-        p.record("b", "pep/u04", Skill::Hear, Grade::Again, "listen", 200, 17).unwrap();
-        assert_eq!(p.word("a").card.due, 24);
-        assert_eq!(p.word("a").stage(), Stage::Mastered);
-        assert_eq!(p.day(10), Day { answers: 1, right: 1, new: 1 });
-        assert_eq!((p.streak(17), p.streak(18), p.streak(19)), (1, 1, 0));
-        p.set_curve(Curve::Leitner);
-        assert_eq!(p.word("a").card.due, 25);
-        std::fs::OpenOptions::new()
-            .append(true)
-            .open(save.join(FILE))
-            .unwrap()
-            .write_all(b"{\"t\":1,\"d\":5,\"id\":\"c\",\"s\":\"hear\",\"ok\":true}\n{\"t\":1,\"cut")
-            .unwrap();
-        let again = Progress::open(&save, Curve::Leitner).unwrap();
-        assert_eq!(again.word("a"), p.word("a"));
-        assert!(again.word("b").weak[0]);
-        assert!(again.word("c").seen(), "an older line with ok is read");
-        let text = std::fs::read_to_string(save.join(FILE)).unwrap();
-        assert!(text.starts_with(
-            "{\"t\":100,\"d\":10,\"id\":\"a\",\"l\":\"pep/u04\",\"s\":\"meaning\",\"g\":\"good\",\"m\":\"mixed\"}\n"
-        ));
+        std::fs::create_dir_all(&save).unwrap();
+        // Lines earlier versions wrote, the last without its newline.
+        std::fs::write(
+            save.join(HISTORY),
+            "{\"t\":1,\"d\":1,\"id\":\"en.duck\",\"l\":\"pep/u04\",\"s\":\"spell\",\"g\":\"good\",\"m\":\"mixed\"}\n\
+             {\"t\":2,\"d\":1,\"id\":\"en.pig\",\"s\":\"meaning\",\"ok\":true}\n\
+             not json\n\
+             {\"t\":3,\"d\":1,\"id\":\"en.cat\",\"s\":\"spell\",\"ok\":false}",
+        )
+        .unwrap();
+        let mut p = Progress::open(&save).unwrap();
+        assert!(p.learned("en.duck"));
+        assert!(!p.learned("en.pig"), "only spelling counts");
+        assert!(!p.learned("en.cat"));
+        p.record_practice("en.cat", "pep/u04", true, 10, 2).unwrap();
+        p.record_practice("en.duck", "pep/u04", false, 11, 2).unwrap();
+        p.mark_seen("en.cat", 12).unwrap();
+        p.mark_seen("en.cat", 13).unwrap();
+        assert_eq!(p.learned_count(), 1);
+        drop(p);
+        let p = Progress::open(&save).unwrap();
+        assert!(p.learned("en.cat") && !p.learned("en.duck"), "the latest spelling decides");
+        assert!(p.seen("en.cat") && !p.seen("en.duck"));
+        let history = std::fs::read_to_string(save.join(HISTORY)).unwrap();
+        assert_eq!(history.lines().count(), 6, "nothing is dropped");
+        assert_eq!(std::fs::read_to_string(save.join(SEEN)).unwrap().lines().count(), 1);
         std::fs::remove_dir_all(save).unwrap();
     }
 }

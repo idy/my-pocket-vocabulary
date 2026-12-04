@@ -1,11 +1,13 @@
 # Assets
 
+On Gizlet OS, rayui draws text in the Runtime's Gizlet Sans (`GIZLET_FONT_DIR`), which the app does not ship. Elsewhere it uses the fonts it embeds:
+
 | Asset | Source | License |
 | --- | --- | --- |
-| `assets/fonts/Inter-*.ttf` | Inter, as shipped with the Gizlet Launcher | SIL OFL 1.1 (`assets/fonts/Inter-OFL.txt`) |
-| `assets/fonts/SpaceGrotesk-Bold.ttf` | Space Grotesk, as shipped with the Gizlet Launcher | SIL OFL 1.1 (`assets/fonts/SpaceGrotesk-OFL.txt`) |
-| `assets/fonts/DroidSansFallbackFull.ttf` | Droid Sans Fallback, as shipped with the Gizlet Launcher | Apache 2.0 (`assets/fonts/DroidSansFallback-LICENSE.txt`) |
-| `assets/badges/*.png` | [Twemoji](https://github.com/jdecked/twemoji) 15.1.0, Copyright 2019 Twitter, Inc and other contributors, rendered to 160×160 PNG | CC BY 4.0 (`assets/badges/LICENSE-GRAPHICS.txt`) |
-| `assets/library/` | The built-in unit, prepared in idy/lingo: the headwords of PEP English Grade 3 (2012), Unit 4, with original example sentences, generated pictures and generated speech | MIT, with the code |
+| Inter Regular and SemiBold, embedded by rayui | Inter, as shipped with the Gizlet Launcher | SIL OFL 1.1 (`licenses/Inter-OFL.txt`) |
+| Space Grotesk Bold, embedded by rayui | Space Grotesk, as shipped with the Gizlet Launcher | SIL OFL 1.1 (`licenses/SpaceGrotesk-OFL.txt`) |
+| Droid Sans Fallback, embedded by rayui | Droid Sans Fallback, as shipped with the Gizlet Launcher | Apache 2.0 (`licenses/DroidSansFallback-LICENSE.txt`) |
 | `store/icon.png`, `store/cover.png` | Drawn from `store/art/*.svg` in this repository with `rsvg-convert` | MIT, with the code |
-| `store/screenshots/*.png` | Captured from My Pocket Vocabulary with `tools/screenshots.sh` | MIT, with the code |
+| `store/screenshots/*.png` | Captured from My Pocket Vocabulary with `tools/screenshots.sh`, showing textbooks from the online catalogue | MIT, with the code; the textbook content as published by idy/lingo |
+
+The app ships no word lists. Textbooks, their pictures and recordings are downloaded at run time from `https://pocketlibrary.cc/lingo/`, published from [idy/lingo](https://github.com/idy/lingo).

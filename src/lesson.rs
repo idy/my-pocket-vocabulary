@@ -1,16 +1,11 @@
-//! Lessons: one textbook unit each, in a folder holding `lesson.json` and the
-//! pictures and recordings it names, as `idy/lingo` writes them under
-//! `content/lessons/<book>/<unit>/`. The library is every lesson found under
-//! the library folder. A book's title comes from `books/<book>.json` in a
-//! folder above the lesson, when there is one. The format is in
-//! docs/lesson-format.md.
+//! A unit's lesson: `lesson.json` in the unit's folder and the pictures and
+//! recordings it names beside it, as idy/lingo publishes them. The format
+//! is in docs/lesson-format.md.
 
-use crate::natural;
 use serde::Deserialize;
 use std::path::{Component, Path, PathBuf};
 
 pub const FILE: &str = "lesson.json";
-const MAX_DEPTH: usize = 6;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Word {
@@ -28,12 +23,19 @@ pub struct Word {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Lesson {
     pub id: String,
-    pub book: String,
     pub title: String,
+    /// The language of the words, such as `en` or `zh-Hans`.
     pub target: String,
+    /// The language of their meanings.
     pub prompt: String,
     pub dir: PathBuf,
     pub words: Vec<Word>,
+}
+
+impl Lesson {
+    pub fn chinese(&self) -> bool {
+        self.target.starts_with("zh")
+    }
 }
 
 #[derive(Deserialize)]
@@ -65,19 +67,12 @@ struct RawLesson {
     schema_version: u32,
     id: String,
     #[serde(default)]
-    book_id: String,
-    #[serde(default)]
     title: String,
     #[serde(default)]
     target_language: String,
     #[serde(default)]
     prompt_language: String,
     entries: Vec<RawEntry>,
-}
-
-#[derive(Deserialize)]
-struct RawBook {
-    title: String,
 }
 
 /// Whether a file or folder is shown: not hidden and not the system's.
@@ -93,16 +88,6 @@ fn asset(dir: &Path, rel: Option<&str>) -> Option<PathBuf> {
     }
     let path = dir.join(rel);
     path.is_file().then_some(path)
-}
-
-fn book_title(dir: &Path, book: &str) -> Option<String> {
-    if book.is_empty() || !book.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
-        return None;
-    }
-    dir.ancestors().skip(1).take(4).find_map(|up| {
-        let text = std::fs::read(up.join("books").join(format!("{book}.json"))).ok()?;
-        serde_json::from_slice::<RawBook>(&text).ok().map(|b| b.title)
-    })
 }
 
 /// Reads the lesson in `dir`.
@@ -132,7 +117,6 @@ pub fn load(dir: &Path) -> Result<Lesson, String> {
     }
     let title = if raw.title.trim().is_empty() { raw.id.clone() } else { raw.title.trim().to_string() };
     Ok(Lesson {
-        book: book_title(dir, &raw.book_id).unwrap_or(raw.book_id),
         id: raw.id,
         title,
         target: raw.target_language,
@@ -142,96 +126,57 @@ pub fn load(dir: &Path) -> Result<Lesson, String> {
     })
 }
 
-/// Every lesson with words under `root`, by book and then by its ID.
-pub fn scan(root: &Path) -> Vec<Lesson> {
-    let mut lessons = Vec::new();
-    walk(root, 0, &mut lessons);
-    lessons.sort_by(|a, b| natural::compare(&a.book, &b.book).then_with(|| natural::compare(&a.id, &b.id)));
-    lessons.dedup_by(|a, b| a.id == b.id);
-    lessons
-}
-
-fn walk(dir: &Path, depth: usize, out: &mut Vec<Lesson>) {
-    if dir.join(FILE).is_file() {
-        match load(dir) {
-            Ok(l) if !l.words.is_empty() => out.push(l),
-            Ok(_) => {}
-            Err(e) => eprintln!("wordbook: {}: {e}", dir.join(FILE).display()),
-        }
-        return;
-    }
-    if depth >= MAX_DEPTH {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut dirs: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|e| visible(&e.file_name().to_string_lossy()) && e.path().is_dir())
-        .map(|e| e.path())
-        .collect();
-    dirs.sort();
-    for d in dirs {
-        walk(&d, depth + 1, out);
-    }
-}
-
 #[cfg(test)]
 pub mod tests {
     use super::*;
 
-    /// Writes a lesson of `words` (headword, meaning) with a picture and
-    /// recording for the first, under `root/lessons/<id>`.
-    pub fn write(root: &Path, id: &str, words: &[(&str, &str)]) -> PathBuf {
-        let dir = root.join("lessons").join(id);
-        std::fs::create_dir_all(dir.join("audio")).unwrap();
-        std::fs::create_dir_all(dir.join("images")).unwrap();
+    /// Writes a lesson of `words` (headword, meaning) into `dir`, with a
+    /// picture and recording for the first word only.
+    pub fn write(dir: &Path, id: &str, words: &[(&str, &str)]) {
+        std::fs::create_dir_all(dir).unwrap();
         let entries: Vec<serde_json::Value> = words
             .iter()
             .map(|(w, m)| {
                 serde_json::json!({
                     "id": format!("en.{w}.x"), "headword": w, "meaning": m,
-                    "example": {"text": format!("I see a {w}."), "translation": "例句", "audio": format!("audio/{w}-sentence.mp3")},
-                    "audio": format!("audio/{w}.mp3"), "image": format!("images/{w}.jpg"),
+                    "example": {"text": format!("I see a {w}."), "translation": "例句", "audio": format!("{w}.example.mp3")},
+                    "audio": format!("{w}.mp3"), "image": format!("{w}.jpg"),
                 })
             })
             .collect();
-        let (book, unit) = id.split_once('/').unwrap_or((id, "u01"));
-        let lesson = serde_json::json!({"schema_version": 1, "id": id, "book_id": book, "unit_id": unit,
-            "title": format!("Unit {unit}"), "target_language": "en", "prompt_language": "zh-Hans", "entries": entries});
+        let lesson = serde_json::json!({"schema_version": 1, "id": id, "title": "We love animals",
+            "target_language": "en", "prompt_language": "zh-Hans", "entries": entries});
         std::fs::write(dir.join(FILE), lesson.to_string()).unwrap();
         if let Some((w, _)) = words.first() {
-            std::fs::write(dir.join(format!("audio/{w}.mp3")), b"x").unwrap();
-            std::fs::write(dir.join(format!("images/{w}.jpg")), b"x").unwrap();
+            std::fs::write(dir.join(format!("{w}.mp3")), b"x").unwrap();
+            std::fs::write(dir.join(format!("{w}.jpg")), b"x").unwrap();
         }
-        dir
     }
 
     #[test]
-    fn finds_and_reads_lessons() {
-        let root = std::env::temp_dir().join(format!("wordbook-lessons-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        write(&root, "pep/u04", &[("duck", "鸭子"), ("pig", "猪"), ("duck", "重复")]);
-        write(&root, "pep/u10", &[("red", "红色")]);
-        write(&root, "pep/u02", &[("ear", "耳朵")]);
-        std::fs::create_dir_all(root.join("books")).unwrap();
-        std::fs::write(root.join("books/pep.json"), r#"{"title": "PEP English 3A", "units": []}"#).unwrap();
-        std::fs::create_dir_all(root.join(".hidden/x")).unwrap();
-        std::fs::write(root.join(".hidden/x/lesson.json"), "{}").unwrap();
-        std::fs::create_dir_all(root.join("broken")).unwrap();
-        std::fs::write(root.join("broken/lesson.json"), "{").unwrap();
-        let lessons = scan(&root);
-        let ids: Vec<&str> = lessons.iter().map(|l| l.id.as_str()).collect();
-        assert_eq!(ids, ["pep/u02", "pep/u04", "pep/u10"]);
-        let u04 = &lessons[1];
-        assert_eq!((u04.book.as_str(), u04.title.as_str(), u04.target.as_str()), ("PEP English 3A", "Unit u04", "en"));
-        assert_eq!(u04.words.len(), 2, "a repeated id is read once");
-        let duck = &u04.words[0];
-        assert_eq!((duck.id.as_str(), duck.meaning.as_str(), duck.example.as_str()), ("en.duck.x", "鸭子", "I see a duck."));
-        assert_eq!(duck.audio, Some(u04.dir.join("audio/duck.mp3")));
+    fn reads_a_lesson() {
+        let dir = std::env::temp_dir().join(format!("wordbook-lesson-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write(&dir, "pep/u04", &[("duck", "鸭子"), ("pig", "猪"), ("duck", "重复")]);
+        let lesson = load(&dir).unwrap();
+        assert_eq!(
+            (lesson.id.as_str(), lesson.title.as_str(), lesson.target.as_str()),
+            ("pep/u04", "We love animals", "en")
+        );
+        assert!(!lesson.chinese());
+        assert_eq!(lesson.words.len(), 2, "a repeated id is read once");
+        let duck = &lesson.words[0];
+        assert_eq!(
+            (duck.id.as_str(), duck.meaning.as_str(), duck.example.as_str()),
+            ("en.duck.x", "鸭子", "I see a duck.")
+        );
+        assert_eq!(duck.audio, Some(dir.join("duck.mp3")));
         assert_eq!(duck.example_audio, None, "a missing file is left out");
-        assert_eq!(u04.words[1].image, None);
-        assert_eq!(asset(&u04.dir, Some("../u02/lesson.json")), None);
-        assert_eq!(asset(&u04.dir, Some("/etc/hosts")), None);
-        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(lesson.words[1].image, None);
+        assert_eq!(asset(&dir, Some("../x/lesson.json")), None);
+        assert_eq!(asset(&dir, Some("/etc/hosts")), None);
+        std::fs::write(dir.join(FILE), "{").unwrap();
+        assert!(load(&dir).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

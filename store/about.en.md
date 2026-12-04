@@ -1,17 +1,17 @@
-My Pocket Vocabulary helps children learn the words of their textbook, one unit at a time. It opens on Learn: today's review and the next lesson's new words, one press of A away.
+My Pocket Vocabulary helps children learn the words of their textbook, one unit at a time. The start page offers Continue, back to the unit being learned, and the languages to learn: English, and Chinese as its books are finished.
 
-## Learn first, then test
+## Find your textbook
 
-A lesson starts by going through its new words one card at a time: a big picture, the word, its sound, its meaning and an example sentence. Left and right turn the cards and Y plays the word again. Nothing is asked or scored while learning. Then the lesson's words are tested in a new order: pick the word for a picture, the picture for a sound, the meaning for a word, the word for a sentence's gap, or spell it from letter tiles. A wrong answer shows the right one at once and the word comes back a few questions later.
+Below the language come the series, the textbook, the book and the unit, laid out as in the classroom: Cambridge English, Super Minds, Level 1, Unit 1. Series and textbooks are covers in a row that turns in 3D; books and units are lists. Download a whole book at once or a single unit. Once downloaded, it works without a network, and only books with a new edition download again.
 
-## A memory curve
+## Listen
 
-Only test answers reach the memory curve, kept apart for hearing, meaning, spelling and use. When words are due, the home screen offers to review them. Choose the curve under Studying: Ebbinghaus, Leitner boxes, SM-2 or Cram. Changing it recounts every answer, so nothing is lost. New words a day, and whether to practise the unit, the mistakes or every word, are set there too.
+Each word is read one, two, three or five times, then its example sentence, and the unit goes round and round. The screen shows the picture, the word, its meaning and the sentence, lighting what is being read. X sets how often a word is read, whether the sentence is read and a sleep timer. After eight seconds the screen turns off and the reading goes on; hold A to unlock.
 
-## Achievements
+## Learn
 
-The leftmost home panel shows the day streak as a big badge to show off. There are 12 badges to earn, from a three-day streak to a perfect lesson and a mastered unit. Each lesson ends with the experience earned, the words right the first time and the time taken, and new badges are shown full screen.
+One card per word: its picture, the word read aloud, its meaning, an example and its translation. Turn the cards with left and right; Y reads the word and X the sentence. Nothing is scored.
 
-## Word lists
+## Practise
 
-The app comes with the 12 words of PEP English Grade 3, Unit 4 "We love animals", with pictures, the words spoken and example sentences read aloud. More units can be copied to the TF2 card in the format of `docs/lesson-format.md`. Progress is kept per profile on the handheld; the app never goes online.
+Hear a word, see its picture and meaning, and spell it on a small keyboard of ten keys: its letters and a few that look alike. Chinese characters are practised the same way. A wrong key flashes and fills nothing, X shows the next letter, and a word that needed help comes back a few words later. Words spelt right the first time count as learned, and the count stays when a book is updated.
