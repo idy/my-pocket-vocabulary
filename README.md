@@ -53,7 +53,7 @@ The Store package targets Gizlet OS ARM64 (lite) and uses its GStreamer runtime 
 | `WORDBOOK_TF2` | The TF2 card's folder, instead of looking for it |
 | `WORDBOOK_SCRIPT`, `WORDBOOK_CAPTURE` | Button presses to replay, and where to save the screen when they end. A scripted run opens without focus and ignores the real keys |
 | `WORDBOOK_SEED` | Fixes the shuffles |
-| `WORDBOOK_WINDOW` | The window size, such as `1280x960` |
+| `WORDBOOK_WINDOW` | The desktop window size, such as `1280x960`. On Gizlet OS the app takes the panel's size |
 
 ## Key files
 
