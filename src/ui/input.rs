@@ -1,15 +1,17 @@
-//! Buttons from the handheld's own evdev devices on Gizlet OS (raylib's DRM
-//! platform only knows a fixed gamepad mapping), and from the keyboard on a
-//! computer. Linux's gamepad codes: BTN_EAST is A, BTN_SOUTH B, BTN_NORTH X,
-//! BTN_WEST Y. `GIZLET_SWAP_AB=1` swaps A and B, as the Launcher does.
-//! Besides the gamepad, the volume keys and the power key are read, and any
-//! newly pressed button is reported, to wake the locked screen.
+//! Buttons from `gizlet-device-input`: the keyboard, gamepads and, on Gizlet
+//! OS, the handheld's own evdev devices, through the player's mapping
+//! (`GIZLET_INPUT_CONFIG`), the defaults and Gizlet OS's A/B setting
+//! (`GIZLET_SWAP_AB`). Besides the Gizlet buttons, the volume keys and the
+//! power key are read, and any newly pressed non-volume button is reported to
+//! wake the locked screen.
 //!
 //! Adapted from Emulation Center (https://github.com/gizlet/emulation-center),
 //! Copyright (c) 2026 gizlet, under the MIT License; see NOTICE.md.
 #![allow(dead_code)]
 
+use gizlet_device_input::{self as device, Button as DeviceButton, Frame, InputConfig};
 use raylib_sys::{self as ffi, KeyboardKey as K};
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Button {
@@ -46,10 +48,60 @@ const ALL: [Button; 14] = [
     Button::Start,
 ];
 
+/// The left stick also steers menus past this deflection, and never inside the
+/// configured dead zone.
+const STICK: f32 = 0.55;
+
+impl Button {
+    fn device(self) -> Option<DeviceButton> {
+        match self {
+            Button::Up => Some(DeviceButton::Up),
+            Button::Down => Some(DeviceButton::Down),
+            Button::Left => Some(DeviceButton::Left),
+            Button::Right => Some(DeviceButton::Right),
+            Button::A => Some(DeviceButton::A),
+            Button::B => Some(DeviceButton::B),
+            Button::X => Some(DeviceButton::X),
+            Button::Y => Some(DeviceButton::Y),
+            Button::L => Some(DeviceButton::L1),
+            Button::R => Some(DeviceButton::R1),
+            Button::Start => Some(DeviceButton::Start),
+            Button::VolUp | Button::VolDown | Button::Power => None,
+        }
+    }
+
+    fn extra(self) -> Option<usize> {
+        match self {
+            Button::VolUp => Some(device::VOLUME_UP),
+            Button::VolDown => Some(device::VOLUME_DOWN),
+            Button::Power => Some(device::POWER),
+            _ => None,
+        }
+    }
+}
+
+/// Bitmask of Control, Alt and Meta in `gizlet_device_input::KEYS`; keys pressed
+/// with those modifiers are left to the system.
+fn system_modifiers() -> u128 {
+    static MASK: OnceLock<u128> = OnceLock::new();
+    *MASK.get_or_init(|| {
+        ["ControlLeft", "ControlRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"]
+            .iter()
+            .filter_map(|name| device::key_index(name))
+            .fold(0, |bits, k| bits | 1 << k)
+    })
+}
+
 pub struct Controls {
-    swap_ab: bool,
+    input: device::Input,
     held: [f32; 14],
     pressed: [bool; 14],
+    /// Previous frame's Gizlet buttons, to detect fresh presses of buttons
+    /// My Pocket Vocabulary does not use (Select, L2, R2, L3, R3).
+    prev_gizlet: [bool; device::BUTTONS],
+    prev_guide: bool,
+    /// Some button outside `ALL` (or a system-handled volume key) is down.
+    other_down: bool,
     /// Some button other than volume was pressed this frame, including ones
     /// My Pocket Vocabulary does not use.
     any: bool,
@@ -57,8 +109,6 @@ pub struct Controls {
     /// A script is replayed: the real keyboard, gamepads and handheld
     /// buttons are ignored, so a stray key cannot change a screenshot.
     scripted: bool,
-    #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
-    evdev: evdev::Evdev,
 }
 
 /// Presses read from `WORDBOOK_SCRIPT`, for screenshots and checks without a
@@ -97,54 +147,56 @@ fn index(b: Button) -> usize {
     ALL.iter().position(|&x| x == b).unwrap()
 }
 
+impl Default for Controls {
+    fn default() -> Controls {
+        Controls::new()
+    }
+}
+
 impl Controls {
     pub fn new() -> Controls {
+        let scripted = std::env::var_os("WORDBOOK_SCRIPT").is_some();
+        let script = Script::parse(&std::env::var("WORDBOOK_SCRIPT").unwrap_or_default());
+        Controls::with_config(InputConfig::load(), script, scripted)
+    }
+
+    fn with_config(config: InputConfig, script: Script, scripted: bool) -> Controls {
         Controls {
-            swap_ab: std::env::var("GIZLET_SWAP_AB").is_ok_and(|v| v == "1"),
+            input: device::Input::new(config),
             held: [0.0; 14],
             pressed: [false; 14],
+            prev_gizlet: [false; device::BUTTONS],
+            prev_guide: false,
+            other_down: false,
             any: false,
-            script: Script::parse(&std::env::var("WORDBOOK_SCRIPT").unwrap_or_default()),
-            scripted: std::env::var_os("WORDBOOK_SCRIPT").is_some(),
-            #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
-            evdev: evdev::Evdev::default(),
+            script,
+            scripted,
         }
     }
 
     /// When the scripted presses are over; none without a script.
     pub fn script_end(&self) -> Option<f64> {
-        (!self.script.steps.is_empty() || std::env::var_os("WORDBOOK_SCRIPT").is_some()).then_some(self.script.end)
+        (!self.script.steps.is_empty() || self.scripted).then_some(self.script.end)
     }
 
-    fn keyboard(b: Button) -> bool {
-        let keys: &[K] = match b {
-            Button::Up => &[K::KEY_UP, K::KEY_W],
-            Button::Down => &[K::KEY_DOWN, K::KEY_S],
-            Button::Left => &[K::KEY_LEFT, K::KEY_A],
-            Button::Right => &[K::KEY_RIGHT, K::KEY_D],
-            Button::A => &[K::KEY_ENTER, K::KEY_K, K::KEY_SPACE],
-            Button::B => &[K::KEY_ESCAPE, K::KEY_J, K::KEY_BACKSPACE],
-            Button::X => &[K::KEY_I, K::KEY_TAB],
-            Button::Y => &[K::KEY_U],
-            Button::L => &[K::KEY_Q, K::KEY_PAGE_UP],
-            Button::R => &[K::KEY_E, K::KEY_PAGE_DOWN],
-            Button::VolUp => &[K::KEY_EQUAL, K::KEY_KP_ADD],
-            Button::VolDown => &[K::KEY_MINUS, K::KEY_KP_SUBTRACT],
-            Button::Power => &[K::KEY_P],
-            Button::Start => &[K::KEY_O, K::KEY_F1],
-        };
-        keys.iter().any(|&k| unsafe { ffi::IsKeyDown(k as i32) })
+    fn key_bound(&self, name: &str) -> bool {
+        device::key_index(name).is_some_and(|k| self.input.config.keyboard.iter().any(|keys| keys.contains(&k)))
+    }
+
+    /// Desktop volume keys (`-` / `=` and keypad `-` / `+`), when not bound to
+    /// any Gizlet target in `GIZLET_INPUT_CONFIG`.
+    fn desktop_volume(&self, b: Button) -> bool {
+        let down = |k: K| unsafe { ffi::IsKeyDown(k as i32) };
+        match b {
+            Button::VolUp => (!self.key_bound("Equal") && down(K::KEY_EQUAL)) || down(K::KEY_KP_ADD),
+            Button::VolDown => (!self.key_bound("Minus") && down(K::KEY_MINUS)) || down(K::KEY_KP_SUBTRACT),
+            _ => false,
+        }
     }
 
     /// Reads the controls once per frame.
     pub fn poll(&mut self, dt: f32, time: f64) {
-        let _ = time;
-        self.any = false;
-        #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
-        if !self.scripted {
-            self.evdev.poll(time);
-            self.any |= self.evdev.take_fresh();
-        }
+        let mut unmapped_key = false;
         loop {
             let key = unsafe { ffi::GetKeyPressed() };
             if key == 0 {
@@ -153,43 +205,115 @@ impl Controls {
             if self.scripted {
                 continue;
             }
-            let volume =
-                [K::KEY_EQUAL, K::KEY_MINUS, K::KEY_KP_ADD, K::KEY_KP_SUBTRACT].iter().any(|&k| k as i32 == key);
-            self.any |= !volume;
+            let volume = (!self.key_bound("Equal") && key == K::KEY_EQUAL as i32)
+                || (!self.key_bound("Minus") && key == K::KEY_MINUS as i32)
+                || key == K::KEY_KP_ADD as i32
+                || key == K::KEY_KP_SUBTRACT as i32;
+            unmapped_key |= !volume;
         }
-        for (i, &b) in ALL.iter().enumerate() {
-            let physical = match (b, self.swap_ab) {
-                (Button::A, true) => Button::B,
-                (Button::B, true) => Button::A,
-                _ => b,
-            };
-            #[allow(unused_mut)]
-            let mut down = self.script.down(b, time) || (!self.scripted && Self::keyboard(b));
-            #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
-            if !self.scripted {
-                down |= self.evdev.down(physical);
+        if self.scripted {
+            self.apply(&Frame::default(), dt, time, [false, false], false);
+            return;
+        }
+        let mut modified = false;
+        let frame = self.input.read_filtered(time, false, |keys| {
+            if *keys & system_modifiers() != 0 {
+                modified = true;
+                *keys = 0;
             }
-            let _ = physical;
-            let was = self.held[i];
-            self.held[i] = if down { was + dt.max(1e-4) } else { 0.0 };
-            let first = down && was == 0.0;
-            let repeat = matches!(
-                b,
-                Button::Up
-                    | Button::Down
-                    | Button::Left
-                    | Button::Right
-                    | Button::L
-                    | Button::R
-                    | Button::VolUp
-                    | Button::VolDown
-            ) && was > 0.35
-                && ((was - 0.35) / 0.125).floor() != ((self.held[i] - 0.35) / 0.125).floor();
-            self.pressed[i] = first || repeat;
-        }
-        self.any |= ALL.iter().enumerate().any(|(i, b)| {
-            !matches!(b, Button::VolUp | Button::VolDown) && self.pressed[i] && self.held[i] <= dt.max(1e-4) * 1.5
         });
+        let desktop_volume = if modified {
+            [false, false]
+        } else {
+            [self.desktop_volume(Button::VolUp), self.desktop_volume(Button::VolDown)]
+        };
+        self.apply(&frame, dt, time, desktop_volume, !modified && unmapped_key);
+    }
+
+    fn apply(&mut self, frame: &Frame, dt: f32, time: f64, desktop_volume: [bool; 2], unmapped_key: bool) {
+        let dt = dt.max(1e-4);
+        let stick = STICK.max(self.input.config.deadzone[0]);
+        let (lx, ly) = frame.mapped.raw[0];
+        let mut any = false;
+
+        if self.scripted {
+            self.prev_gizlet = [false; device::BUTTONS];
+            self.prev_guide = false;
+            self.other_down = false;
+        } else {
+            any |= unmapped_key;
+            for b in 0..device::BUTTONS {
+                let down = frame.mapped.buttons[b];
+                if (down && !self.prev_gizlet[b]) || frame.presses[b] {
+                    any = true;
+                }
+                self.prev_gizlet[b] = down;
+            }
+            if frame.guide && !self.prev_guide {
+                any = true;
+            }
+            self.prev_guide = frame.guide;
+            self.other_down = frame.guide
+                || frame.extras.system.iter().any(|&d| d)
+                || [DeviceButton::L2, DeviceButton::R2, DeviceButton::Select, DeviceButton::L3, DeviceButton::R3]
+                    .iter()
+                    .any(|&b| frame.mapped.down(b));
+        }
+
+        for (i, &b) in ALL.iter().enumerate() {
+            let mut down = self.script.down(b, time);
+            let mut tap = false;
+            if !self.scripted {
+                if let Some(db) = b.device() {
+                    down |= frame.mapped.down(db);
+                    tap |= frame.presses[db as usize];
+                }
+                if let Some(extra) = b.extra() {
+                    down |= frame.extras.held[extra];
+                    tap |= frame.extras.presses[extra];
+                }
+                down |= match b {
+                    Button::Up => ly < -stick,
+                    Button::Down => ly > stick,
+                    Button::Left => lx < -stick,
+                    Button::Right => lx > stick,
+                    Button::VolUp => desktop_volume[0],
+                    Button::VolDown => desktop_volume[1],
+                    _ => false,
+                };
+            }
+            let was = self.held[i];
+            let fresh = if tap {
+                self.held[i] = if down { dt } else { 0.0 };
+                self.pressed[i] = true;
+                true
+            } else if down {
+                self.held[i] = was + dt;
+                let first = was == 0.0;
+                let repeat = matches!(
+                    b,
+                    Button::Up
+                        | Button::Down
+                        | Button::Left
+                        | Button::Right
+                        | Button::L
+                        | Button::R
+                        | Button::VolUp
+                        | Button::VolDown
+                ) && was > 0.35
+                    && ((was - 0.35) / 0.125).floor() != ((self.held[i] - 0.35) / 0.125).floor();
+                self.pressed[i] = first || repeat;
+                first
+            } else {
+                self.held[i] = 0.0;
+                self.pressed[i] = false;
+                false
+            };
+            if fresh && !matches!(b, Button::VolUp | Button::VolDown) {
+                any = true;
+            }
+        }
+        self.any = any;
     }
 
     pub fn pressed(&self, b: Button) -> bool {
@@ -208,232 +332,159 @@ impl Controls {
 
     /// Whether any button is down at all.
     pub fn any_down(&self) -> bool {
-        self.held.iter().any(|&h| h > 0.0)
+        self.held.iter().any(|&h| h > 0.0) || self.other_down
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "gizlet-os"))]
-mod evdev {
-    use super::Button;
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gizlet_device_input::{Pad, Raw};
 
-    const EV_KEY: u16 = 0x01;
-    const EV_ABS: u16 = 0x03;
-    const KEY_CNT: usize = 0x300;
-    const KEY_A: usize = 30;
-    const KEY_VOLUMEDOWN: usize = 114;
-    const KEY_VOLUMEUP: usize = 115;
-    const KEY_POWER: usize = 116;
-    const BTN_SOUTH: usize = 0x130;
-    const BTN_EAST: usize = 0x131;
-    const BTN_NORTH: usize = 0x133;
-    const BTN_WEST: usize = 0x134;
-    const BTN_TL: usize = 0x136;
-    const BTN_TR: usize = 0x137;
-    const BTN_START: usize = 0x13b;
-    const BTN_THUMBR: usize = 0x13e;
-    const BTN_DPAD_UP: usize = 0x220;
-    const BTN_DPAD_DOWN: usize = 0x221;
-    const BTN_DPAD_LEFT: usize = 0x222;
-    const BTN_DPAD_RIGHT: usize = 0x223;
-    const ABS_X: usize = 0x00;
-    const ABS_Y: usize = 0x01;
-    const ABS_HAT0X: usize = 0x10;
-    const ABS_HAT0Y: usize = 0x11;
-    const ABS_CNT: usize = 0x40;
-
-    /// `_IOC(_IOC_READ, 'E', nr, size)`.
-    fn eviocg(nr: u64, size: usize) -> u64 {
-        (2 << 30) | ((size as u64) << 16) | ((b'E' as u64) << 8) | nr
+    fn frame(config: &InputConfig, keys: &[&str], pads: &[Pad]) -> Frame {
+        let mut raw = Raw::default();
+        for key in keys {
+            raw.set_key(key);
+        }
+        raw.pads.extend_from_slice(pads);
+        Frame { mapped: config.resolve(&raw), ..Frame::default() }
     }
 
-    fn bit(bits: &[u8], n: usize) -> bool {
-        bits.get(n / 8).is_some_and(|b| b & (1 << (n % 8)) != 0)
+    #[test]
+    fn default_keys_follow_device_input_and_ignore_reserved_keys() {
+        let config = InputConfig::default();
+        let mut c = Controls::with_config(config.clone(), Script::default(), false);
+        c.apply(&frame(&config, &["Escape", "Tab", "F1", "ShiftLeft"], &[]), 0.016, 0.0, [false, false], false);
+        assert!(!c.pressed(Button::B) && !c.pressed(Button::X) && !c.pressed(Button::Start));
+
+        c.apply(&frame(&config, &["Backspace", "KeyI", "KeyP"], &[]), 0.016, 0.016, [false, false], false);
+        assert!(c.pressed(Button::B) && c.pressed(Button::X) && c.pressed(Button::Start));
+        assert!(c.any() && c.any_down());
     }
 
-    #[derive(Clone, Copy, Default)]
-    struct Abs {
-        value: i32,
-        min: i32,
-        max: i32,
+    #[test]
+    fn custom_config_rebinds_keys_and_drops_reserved_keys() {
+        let config =
+            InputConfig::parse(r#"{"version":1,"keyboard":{"a":["KeyZ","Escape"],"b":["KeyK"],"x":["Tab"]}}"#).unwrap();
+        let mut c = Controls::with_config(config.clone(), Script::default(), false);
+        c.apply(&frame(&config, &["KeyZ", "KeyK"], &[]), 0.016, 0.0, [false, false], false);
+        assert!(c.pressed(Button::A) && c.pressed(Button::B));
+
+        // X listed only a reserved key (Tab), so it keeps its default (KeyI).
+        c.apply(&frame(&config, &["Tab"], &[]), 0.016, 0.016, [false, false], false);
+        assert!(!c.pressed(Button::X));
+        c.apply(&frame(&config, &["KeyI"], &[]), 0.016, 0.032, [false, false], false);
+        assert!(c.pressed(Button::X));
     }
 
-    impl Abs {
-        fn direction(self) -> i32 {
-            let half = (self.max - self.min) / 2;
-            if half <= 0 {
-                return 0;
-            }
-            let v = self.value - (self.min + half);
-            if v < -half / 2 {
-                -1
-            } else if v > half / 2 {
-                1
-            } else {
-                0
-            }
-        }
+    #[test]
+    fn swap_ab_swaps_controller_a_and_b_unless_from_file() {
+        let mut east = Pad::default();
+        east.buttons[device::position_index("east").unwrap()] = true;
+
+        let mut swapped = InputConfig::default();
+        swapped.swap_ab(true);
+        let mut c = Controls::with_config(swapped.clone(), Script::default(), false);
+        c.apply(&frame(&swapped, &[], &[east]), 0.016, 0.0, [false, false], false);
+        assert!(c.pressed(Button::B) && !c.pressed(Button::A));
+
+        let mut from_file = InputConfig::parse(r#"{"version":1}"#).unwrap();
+        from_file.swap_ab(true);
+        let mut c = Controls::with_config(from_file.clone(), Script::default(), false);
+        c.apply(&frame(&from_file, &[], &[east]), 0.016, 0.0, [false, false], false);
+        assert!(c.pressed(Button::A) && !c.pressed(Button::B));
     }
 
-    struct Device {
-        path: String,
-        fd: OwnedFd,
-        keys: Vec<bool>,
-        abs: [Abs; ABS_CNT],
-        has_abs: [bool; ABS_CNT],
-        fresh: bool,
+    #[test]
+    fn quick_taps_and_hold_durations_work_for_unlock_and_navigation() {
+        let config = InputConfig::default();
+        let mut c = Controls::with_config(config.clone(), Script::default(), false);
+
+        // Quick tap between frames: pressed once, not held, wakes locked screen.
+        let mut tap_frame = Frame::default();
+        tap_frame.presses[DeviceButton::A as usize] = true;
+        c.apply(&tap_frame, 0.016, 0.0, [false, false], false);
+        assert!(c.pressed(Button::A) && c.held(Button::A) == 0.0 && c.any() && !c.any_down());
+
+        // Held press starting with an evdev tap accumulates hold duration cleanly.
+        let mut pad = Pad::default();
+        pad.buttons[device::position_index("east").unwrap()] = true;
+        let mut start_hold = frame(&config, &[], &[pad]);
+        start_hold.presses[DeviceButton::A as usize] = true;
+        c.apply(&start_hold, 0.5, 0.5, [false, false], false);
+        assert!(c.pressed(Button::A) && (c.held(Button::A) - 0.5).abs() < 1e-4 && c.any());
+
+        let cont_hold = frame(&config, &[], &[pad]);
+        c.apply(&cont_hold, 0.5, 1.0, [false, false], false);
+        assert!(!c.pressed(Button::A) && (c.held(Button::A) - 1.0).abs() < 1e-4 && !c.any() && c.any_down());
     }
 
-    impl Device {
-        fn open(path: &str) -> Option<Device> {
-            let c = std::ffi::CString::new(path).ok()?;
-            let raw = unsafe { libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC) };
-            if raw < 0 {
-                return None;
-            }
-            let fd = unsafe { OwnedFd::from_raw_fd(raw) };
-            let mut keys = [0u8; KEY_CNT / 8];
-            if unsafe { libc::ioctl(raw, eviocg(0x20 + EV_KEY as u64, keys.len()) as _, keys.as_mut_ptr()) } < 0 {
-                return None;
-            }
-            let gamepad = (BTN_SOUTH..=BTN_THUMBR).any(|b| bit(&keys, b))
-                || (BTN_DPAD_UP..=BTN_DPAD_RIGHT).any(|b| bit(&keys, b));
-            let system = [KEY_POWER, KEY_VOLUMEUP, KEY_VOLUMEDOWN].iter().any(|&k| bit(&keys, k));
-            // Keyboards are raylib's.
-            if bit(&keys, KEY_A) || !(gamepad || system) {
-                return None;
-            }
-            let mut abs_bits = [0u8; ABS_CNT / 8];
-            unsafe { libc::ioctl(raw, eviocg(0x20 + EV_ABS as u64, abs_bits.len()) as _, abs_bits.as_mut_ptr()) };
-            let mut abs = [Abs::default(); ABS_CNT];
-            let mut has_abs = [false; ABS_CNT];
-            for code in [ABS_X, ABS_Y, ABS_HAT0X, ABS_HAT0Y] {
-                if !bit(&abs_bits, code) {
-                    continue;
-                }
-                let mut info: libc::input_absinfo = unsafe { std::mem::zeroed() };
-                let size = std::mem::size_of::<libc::input_absinfo>();
-                if unsafe { libc::ioctl(raw, eviocg(0x40 + code as u64, size) as _, &mut info) } == 0 {
-                    abs[code] = Abs { value: info.value, min: info.minimum, max: info.maximum };
-                    has_abs[code] = true;
-                }
-            }
-            Some(Device { path: path.to_string(), fd, keys: vec![false; KEY_CNT], abs, has_abs, fresh: false })
-        }
+    #[test]
+    fn volume_keys_never_wake_locked_screen_and_system_volume_does_not_double_act() {
+        let config = InputConfig::default();
+        let mut c = Controls::with_config(config, Script::default(), false);
 
-        /// Applies pending events. False when the device is gone.
-        fn read(&mut self) -> bool {
-            let mut events: [libc::input_event; 64] = unsafe { std::mem::zeroed() };
-            loop {
-                let size = std::mem::size_of_val(&events);
-                let n = unsafe { libc::read(self.fd.as_raw_fd(), events.as_mut_ptr().cast(), size) };
-                if n < 0 {
-                    return std::io::Error::last_os_error().raw_os_error() == Some(libc::EAGAIN);
-                }
-                if n == 0 {
-                    return false;
-                }
-                let count = n as usize / std::mem::size_of::<libc::input_event>();
-                for e in &events[..count] {
-                    let code = e.code as usize;
-                    match e.type_ {
-                        EV_KEY if code < KEY_CNT && e.value != 2 => {
-                            self.keys[code] = e.value != 0;
-                            if e.value == 1 && code != KEY_VOLUMEUP && code != KEY_VOLUMEDOWN {
-                                self.fresh = true;
-                            }
-                        }
-                        EV_ABS if code < ABS_CNT => {
-                            let before = self.abs[code];
-                            self.abs[code].value = e.value;
-                            let hat = code == ABS_HAT0X || code == ABS_HAT0Y;
-                            if hat && before.value == 0 && e.value != 0 {
-                                self.fresh = true;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                if count < events.len() {
-                    return true;
-                }
-            }
-        }
+        // App-handled evdev volume key presses VolUp without setting `any()`.
+        let mut f = Frame::default();
+        f.extras.held[device::VOLUME_UP] = true;
+        f.extras.presses[device::VOLUME_UP] = true;
+        c.apply(&f, 0.016, 0.0, [false, false], false);
+        assert!(c.pressed(Button::VolUp) && !c.any() && c.any_down());
 
-        fn down(&self, b: Button) -> bool {
-            let key = |code: usize| self.keys[code];
-            let axis = |code: usize, sign: i32| {
-                if !self.has_abs[code] {
-                    return false;
-                }
-                if code == ABS_HAT0X || code == ABS_HAT0Y {
-                    self.abs[code].value.signum() == sign
-                } else {
-                    self.abs[code].direction() == sign
-                }
-            };
-            match b {
-                Button::Up => key(BTN_DPAD_UP) || axis(ABS_HAT0Y, -1) || axis(ABS_Y, -1),
-                Button::Down => key(BTN_DPAD_DOWN) || axis(ABS_HAT0Y, 1) || axis(ABS_Y, 1),
-                Button::Left => key(BTN_DPAD_LEFT) || axis(ABS_HAT0X, -1) || axis(ABS_X, -1),
-                Button::Right => key(BTN_DPAD_RIGHT) || axis(ABS_HAT0X, 1) || axis(ABS_X, 1),
-                Button::A => key(BTN_EAST),
-                Button::B => key(BTN_SOUTH),
-                Button::X => key(BTN_NORTH),
-                Button::Y => key(BTN_WEST),
-                Button::L => key(BTN_TL),
-                Button::R => key(BTN_TR),
-                Button::VolUp => key(KEY_VOLUMEUP),
-                Button::VolDown => key(KEY_VOLUMEDOWN),
-                Button::Power => key(KEY_POWER),
-                Button::Start => key(BTN_START),
-            }
-        }
+        // System-handled Gizlet OS volume key does not trigger VolUp or `any()`.
+        let mut sys = Frame::default();
+        sys.extras.system[device::VOLUME_UP] = true;
+        c.apply(&sys, 0.016, 0.016, [false, false], false);
+        assert!(!c.pressed(Button::VolUp) && !c.any() && c.any_down());
+
+        // Evdev power key wakes the locked screen and triggers Button::Power.
+        let mut pwr = Frame::default();
+        pwr.extras.presses[device::POWER] = true;
+        c.apply(&pwr, 0.016, 0.032, [false, false], false);
+        assert!(c.pressed(Button::Power) && c.any());
     }
 
-    #[derive(Default)]
-    pub struct Evdev {
-        devices: Vec<Device>,
-        scanned: Option<f64>,
+    #[test]
+    fn left_stick_respects_deadzone_and_unused_buttons_set_any() {
+        let config = InputConfig::parse(r#"{"version":1,"sticks":{"left":{"deadzone":0.75}}}"#).unwrap();
+        let mut c = Controls::with_config(config.clone(), Script::default(), false);
+
+        let mut pad = Pad::default();
+        pad.axes[0] = 0.65;
+        c.apply(&frame(&config, &[], &[pad]), 0.016, 0.0, [false, false], false);
+        assert!(!c.pressed(Button::Right));
+
+        pad.axes[0] = 0.85;
+        c.apply(&frame(&config, &[], &[pad]), 0.016, 0.016, [false, false], false);
+        assert!(c.pressed(Button::Right) && c.any());
+
+        // Select (not bound to a wordbook Button) still wakes the locked screen.
+        c.apply(&frame(&config, &["KeyO"], &[]), 0.016, 0.032, [false, false], false);
+        assert!(c.any() && c.any_down());
     }
 
-    impl Evdev {
-        pub fn poll(&mut self, time: f64) {
-            if self.scanned.is_none_or(|t| time - t > 2.0) {
-                self.scanned = Some(time);
-                self.scan();
-            }
-            self.devices.retain_mut(Device::read);
-        }
+    #[test]
+    fn scripted_mode_ignores_hardware_frames() {
+        let config = InputConfig::default();
+        let script = Script::parse("A");
+        let mut c = Controls::with_config(config.clone(), script, true);
 
-        fn scan(&mut self) {
-            let Ok(dir) = std::fs::read_dir("/dev/input") else { return };
-            let mut paths: Vec<String> = dir
-                .flatten()
-                .map(|e| e.path().to_string_lossy().into_owned())
-                .filter(|p| p.rsplit('/').next().is_some_and(|n| n.starts_with("event")))
-                .collect();
-            paths.sort();
-            for path in paths {
-                if !self.devices.iter().any(|d| d.path == path) {
-                    if let Some(d) = Device::open(&path) {
-                        self.devices.push(d);
-                    }
-                }
-            }
-        }
+        c.apply(&frame(&config, &["KeyJ"], &[]), 0.016, 0.5, [true, false], true);
+        assert!(!c.pressed(Button::B) && !c.pressed(Button::VolUp) && !c.any());
 
-        pub fn down(&self, b: Button) -> bool {
-            self.devices.iter().any(|d| d.down(b))
-        }
+        c.apply(&frame(&config, &["KeyJ"], &[]), 0.016, 1.05, [false, false], false);
+        assert!(c.pressed(Button::A) && !c.pressed(Button::B) && c.any());
+    }
 
-        /// Whether a button was newly pressed since the last call.
-        pub fn take_fresh(&mut self) -> bool {
-            let mut any = false;
-            for d in &mut self.devices {
-                any |= std::mem::take(&mut d.fresh);
-            }
-            any
-        }
+    #[test]
+    fn desktop_volume_yields_when_rebound_and_modifier_mask_covers_system_modifiers() {
+        let default = Controls::with_config(InputConfig::default(), Script::default(), false);
+        assert!(!default.key_bound("Equal") && !default.key_bound("Minus"));
+
+        let rebound = InputConfig::parse(r#"{"version":1,"keyboard":{"a":["Equal"],"b":["Minus"]}}"#).unwrap();
+        let c = Controls::with_config(rebound, Script::default(), false);
+        assert!(c.key_bound("Equal") && c.key_bound("Minus"));
+
+        assert_eq!(system_modifiers().count_ones(), 6);
     }
 }

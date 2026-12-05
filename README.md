@@ -22,15 +22,15 @@ My Pocket Vocabulary is a Gizlet app for children learning the words of their te
 
 | Handheld | Keyboard | Does |
 | --- | --- | --- |
-| D-pad | Arrows or WASD | Move; left and right choose cards, modes and keys |
-| A | Enter, K or Space | Open, download, start, press a key; pause in Listen; hold to unlock |
-| B | Escape, J or Backspace | Back; quits from the start page |
-| X | I or Tab | Textbooks at this unit; Listen settings; a hint when spelling; read the example in Learn |
+| D-pad / Left stick | Arrows, W A S D | Move; left and right choose cards, modes and keys |
+| A | Space, Enter, K | Open, download, start, press a key; pause in Listen; hold to unlock |
+| B | Backspace, J | Back; quits from the start page |
+| X | I | Textbooks at this unit; Listen settings; a hint when spelling; read the example in Learn |
 | Y | U | Hear the word again |
 | L / R | Q / E | Previous and next unit; page through lists |
 | Volume | `-` / `=` | Volume |
 
-`GIZLET_SWAP_AB=1` swaps A and B, as the Launcher does.
+Controls are read through [gizlet-device-input](https://github.com/gizlet/device-input): `GIZLET_INPUT_CONFIG` sets a custom mapping (Escape, Tab, F1–F12 and modifiers are reserved for the system), and when no mapping file is set `GIZLET_SWAP_AB=1` swaps controller A and B, as the Launcher does.
 
 ## Build and run
 

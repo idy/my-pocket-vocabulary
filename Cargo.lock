@@ -243,8 +243,8 @@ dependencies = [
 
 [[package]]
 name = "gizlet-device-input"
-version = "1.1.0"
-source = "git+https://github.com/gizlet/device-input?tag=v1.1.0#8477802f12b365fc87d518e2e2f1cd9accb7c753"
+version = "1.4.2"
+source = "git+https://github.com/gizlet/device-input?tag=v1.4.2#e02811147e741d05b693f9f9082a602999cc44ac"
 dependencies = [
  "libc",
  "raylib-sys",
@@ -484,8 +484,8 @@ dependencies = [
 
 [[package]]
 name = "rayui"
-version = "0.3.1"
-source = "git+https://github.com/gizlet/rayui?tag=v0.3.1#3b2af54a9ae286d1c41284afa600cb274b75f9f4"
+version = "0.4.1"
+source = "git+https://github.com/gizlet/rayui?tag=v0.4.1#a2e2a924963e0e9280d523cbea361307732d744d"
 dependencies = [
  "gizlet-device-input",
  "libc",
@@ -847,9 +847,10 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "wordbook"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "flate2",
+ "gizlet-device-input",
  "image",
  "libc",
  "libloading 0.9.1",
