@@ -1,6 +1,6 @@
 # My Pocket Vocabulary · 我的口袋单词本
 
-My Pocket Vocabulary is a Gizlet app for children learning the words of their textbook, one unit at a time. They pick the language they are learning, then the series, textbook, book and unit, and learn its words three ways: listening on repeat, cards, and spelling on a small keyboard. Textbooks come from an online catalogue at [pocketlibrary.cc](https://pocketlibrary.cc/lingo/pocket-dir.json), made from [idy/lingo](https://github.com/idy/lingo); a book or a single unit downloads to the handheld and is used offline from then on.
+My Pocket Vocabulary is a Gizlet app for children learning the words of their textbook, one unit at a time. They pick the language they are learning, then the series, textbook, book and unit, and learn its words three ways: listening on repeat, cards, and spelling on a small keyboard. Textbooks come from an online catalogue at [pocketlibrary.cc](https://pocketlibrary.cc/my-pocket-vocabulary/pocket-dir.json), made from [idy/lingo](https://github.com/idy/lingo); a book or a single unit downloads to the handheld and is used offline from then on.
 
 <p align="center">
   <img src="store/screenshots/start.png" width="48%" alt="The start page: continue the unit being learned, or pick a language">&nbsp;
@@ -49,7 +49,7 @@ The Store package targets Gizlet OS ARM64 (lite) and uses its GStreamer runtime 
 | --- | --- |
 | `GIZLET_SAVE_DIR` | The save folder (default `./save`): settings, `history.jsonl`, `seen.jsonl`, and `library/` when there is no TF2 card |
 | `GIZLET_LANG` | The interface language |
-| `WORDBOOK_CATALOG` | Another catalogue than `https://pocketlibrary.cc/lingo/pocket-dir.json`; `file://` works |
+| `WORDBOOK_CATALOG` | Another catalogue than `https://pocketlibrary.cc/my-pocket-vocabulary/pocket-dir.json`; `file://` works |
 | `WORDBOOK_TF2` | The TF2 card's folder, instead of looking for it |
 | `WORDBOOK_SCRIPT`, `WORDBOOK_CAPTURE` | Button presses to replay, and where to save the screen when they end. A scripted run opens without focus and ignores the real keys |
 | `WORDBOOK_SEED` | Fixes the shuffles |

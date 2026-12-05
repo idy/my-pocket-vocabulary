@@ -24,7 +24,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-pub const CATALOG_URL: &str = "https://pocketlibrary.cc/lingo/pocket-dir.json";
+pub const CATALOG_URL: &str = "https://pocketlibrary.cc/my-pocket-vocabulary/pocket-dir.json";
 
 /// The catalogue to sync: `WORDBOOK_CATALOG`, else the official one.
 pub fn catalog_url() -> String {
