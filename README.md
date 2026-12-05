@@ -43,6 +43,8 @@ Needs Rust 1.88 or newer. Recordings play through GStreamer when it is installed
 | `./scripts/dev.sh package` | Writes the `.gzl` package to `dist/`; needs zig and `GIZLET_RAYLIB_LIB` (see `scripts/package.sh`) |
 | `tools/screenshots.sh` | Recaptures `store/screenshots` from the online catalogue |
 
+The Store package targets Gizlet OS ARM64 (lite) and uses its GStreamer runtime for textbook audio. Every push to `main` publishes `<version>-dev.<run number>` to the dev channel. Tag a commit on `main` with `v<version>` to publish a stable release.
+
 | Variable | Sets |
 | --- | --- |
 | `GIZLET_SAVE_DIR` | The save folder (default `./save`): settings, `history.jsonl`, `seen.jsonl`, and `library/` when there is no TF2 card |
