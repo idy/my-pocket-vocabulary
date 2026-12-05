@@ -16,7 +16,7 @@ Run from the repository root. `./scripts/dev.sh test` must pass before each comm
 
 ## Project rules
 
-- The app ships no word lists. Textbook content comes from idy/lingo through `https://pocketlibrary.cc/lingo/pocket-dir.json`; fix content there, not here.
+- The app ships no word lists. Textbook content comes from idy/lingo through `https://pocketlibrary.cc/my-pocket-vocabulary/pocket-dir.json`; fix content there, not here.
 - Downloading follows My Pocket Library's `online.rs`: a unit is used only after every file matches the catalogue's SHA-256 and its `.pocket-installed` stamp is written. Syncing never deletes what is downloaded.
 - The levels come from the catalogue: never hard-code series, textbooks or how many levels there are. A level with one choice is skipped.
 - Listen and Learn never write to the history; only Practice does, one record per word's first try.
