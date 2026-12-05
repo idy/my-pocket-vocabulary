@@ -12,4 +12,5 @@ My Pocket Vocabulary is free software under the MIT License (`LICENSE`, shipped 
 | `src/gst.rs`, `src/volume.rs`, `src/power.rs`, `src/ui/lock.rs`, the carousel in `src/ui/browse.rs`, `src/catalog.rs`, the app frame | [My Pocket Library](https://github.com/idy/my-pocket-library), Copyright (c) 2026 idy | MIT |
 
 Text is drawn with [rayui](https://github.com/gizlet/rayui) (MIT), which
-embeds the fonts listed with their licenses in `ASSETS.md`.
+embeds the fonts listed with their licenses in `ASSETS.md`, and controls are
+read through [gizlet-device-input](https://github.com/gizlet/device-input) (MIT).

@@ -134,8 +134,7 @@ impl Ctx {
             eprintln!("wordbook: cannot open the history in {}: {e}", save.display());
             std::process::exit(1);
         });
-        let mut extra = wordbook::i18n::all();
-        extra.push_str("0123456789/·…：，。！？×+★");
+        let extra = wordbook::i18n::all();
         let volume = Volume::detect();
         let seed = std::env::var("WORDBOOK_SEED").ok().and_then(|s| s.parse().ok());
         let mut ctx = Ctx {

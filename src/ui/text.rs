@@ -37,6 +37,10 @@ const SMALL: f32 = 44.0;
 /// The atlas for large text.
 const LARGE: f32 = 96.0;
 
+/// Non-ASCII symbols used in the UI chrome so atlases do not rebuild mid-frame
+/// on handhelds when opening lists, settings, breadcrumbs or Chinese practice.
+pub const UI_SEED: &str = "0123456789/·…：，。！？×+★›←→↑↓＿";
+
 pub struct Text {
     fonts: RefCell<Fonts>,
     /// Pixels per logical unit on the screen.
@@ -49,9 +53,9 @@ fn label(s: &str) -> CString {
 
 impl Text {
     /// Fonts for a screen `scale` times the logical size, knowing `seed`'s
-    /// characters from the start.
+    /// characters and the UI chrome symbols from the start.
     pub fn new(scale: f32, seed: &str) -> Text {
-        Text { fonts: RefCell::new(Fonts::new([seed])), scale }
+        Text { fonts: RefCell::new(Fonts::new([seed, UI_SEED])), scale }
     }
 
     /// Follows a new screen scale.
@@ -118,5 +122,18 @@ impl Text {
             }
         }
         "…".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_seed_covers_all_static_non_ascii_ui_text() {
+        let all = wordbook::i18n::all();
+        let mut fonts = Fonts::new([all.as_str(), UI_SEED]);
+        assert!(!fonts.ensure(&all));
+        assert!(!fonts.ensure("›←→↑↓＿字·…：，。！？×+★"));
     }
 }

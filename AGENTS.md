@@ -10,7 +10,7 @@ Run from the repository root. `./scripts/dev.sh test` must pass before each comm
 
 - `gizlet.toml` follows the [format specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md). Keep `id`, the package target and the save layout compatible with released versions. The Store checks its limits only at release: a control's `action` is at most 60 characters, the description at most 500.
 - A changed `version` on `main` publishes a Store release through CI. Change it only for an agreed release.
-- Design for the R36S: 640×480, every screen usable with the D-pad, A and B, with keyboard equivalents. Confirm and back follow `GIZLET_SWAP_AB`.
+- Design for the R36S: 640×480, every screen usable with the D-pad, A and B, with keyboard equivalents. Controls go through `gizlet-device-input` (`GIZLET_INPUT_CONFIG` and `GIZLET_SWAP_AB`).
 - Keep saves under `GIZLET_SAVE_DIR`; choose text from `GIZLET_LANG` through `src/i18n.rs`, in both languages.
 - Ship only what may be redistributed, recorded in `ASSETS.md`.
 

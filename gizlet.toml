@@ -1,6 +1,6 @@
 id = "io.gizlet.lingo"
 name = "My Pocket Vocabulary"
-version = "0.2.2"
+version = "0.2.3"
 kind = "app"
 category = "app"
 subcategories = ["learning"]
