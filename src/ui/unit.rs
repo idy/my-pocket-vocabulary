@@ -1,7 +1,8 @@
-//! A unit's page: its name, the three modes and a row of its pictures.
-//! Left and right choose a mode, A starts it, L and R go to the previous
-//! and next unit, X opens the textbooks at this unit, B goes back. A unit
-//! not downloaded yet offers its download instead.
+//! A unit's page: its name, the four modes (Listen, Learn, Practice, Memory)
+//! and a row of its pictures. Left and right choose a mode, A starts it, Y
+//! prints a portrait A4 worksheet (when downloaded), L and R go to the
+//! previous and next unit, X opens the textbooks at this unit, B goes back.
+//! A unit not downloaded yet offers its download instead.
 
 use super::app::{Ctx, Nav, Screen};
 use super::browse;
@@ -10,6 +11,8 @@ use super::input::Button;
 use super::learn::Learn;
 use super::listen::Listen;
 use super::practice::Practice;
+use super::print::PrintDialog;
+use super::review::Review;
 use super::text::Face;
 use super::widgets;
 use raylib_sys::Color;
@@ -21,20 +24,21 @@ pub struct UnitPage {
     unit: String,
     focus: usize,
     /// How far each mode has come forward, following the focus.
-    lift: [f32; 3],
+    lift: [f32; 4],
     lesson: Option<Lesson>,
     read_at: Option<u64>,
 }
 
-const MODES: [(&str, Color, Color); 3] = [
+const MODES: [(&str, Color, Color); 4] = [
     ("listen", cv::TEAL, cv::TEAL_DARK),
     ("learn", cv::BLUE, cv::BLUE_DARK),
     ("practice", cv::PURPLE, cv::PURPLE_DARK),
+    ("memory", cv::rgb(0xf59e0b), cv::rgb(0xd97706)),
 ];
 
 impl UnitPage {
     pub fn new(_ctx: &Ctx, unit: &str) -> UnitPage {
-        UnitPage { unit: unit.to_string(), focus: 0, lift: [1.0, 0.0, 0.0], lesson: None, read_at: None }
+        UnitPage { unit: unit.to_string(), focus: 0, lift: [1.0, 0.0, 0.0, 0.0], lesson: None, read_at: None }
     }
 
     fn read(&mut self, ctx: &mut Ctx) {
@@ -84,10 +88,19 @@ impl Screen for UnitPage {
             self.go_to(ctx, &book, k + 1);
             return Nav::Stay;
         }
+        if i.pressed(Button::Y) && here(&book, &episode) != Here::Missing {
+            if let Some(lesson) = self.lesson.clone() {
+                let textbook = book.path.rsplit_once('/').and_then(|(p, _)| tree::find(&ctx.tree, p)).map(Node::title);
+                let book_lbl = textbook.map(|t| format!("{t} {}", book.title())).unwrap_or_else(|| book.title());
+                let sheet_title = format!("{book_lbl} · {}", unit_name(&episode));
+                let slug = format!("{}-{}", book.info.id, episode.dir);
+                return Nav::Push(Box::new(PrintDialog::for_unit(ctx, sheet_title, slug, lesson)));
+            }
+        }
         if i.pressed(Button::Left) {
             self.focus = self.focus.saturating_sub(1);
         } else if i.pressed(Button::Right) {
-            self.focus = (self.focus + 1).min(2);
+            self.focus = (self.focus + 1).min(3);
         } else if i.pressed(Button::A) {
             if here(&book, &episode) == Here::Missing {
                 ctx.download_unit(&book.path, &episode.dir);
@@ -100,7 +113,8 @@ impl Screen for UnitPage {
             return Nav::Push(match self.focus {
                 0 => Box::new(Listen::new(ctx, lesson)),
                 1 => Box::new(Learn::new(ctx, lesson)),
-                _ => Box::new(Practice::new(ctx, lesson)),
+                2 => Box::new(Practice::new(ctx, lesson)),
+                _ => Box::new(Review::for_unit(ctx, lesson)),
             });
         }
         Nav::Stay
@@ -120,69 +134,83 @@ impl Screen for UnitPage {
         let chip = t("pick_textbook");
         let cw = ctx.text.measure(Face::Bold, chip, 15.0) + 48.0;
         widgets::round(ctx, c, 616.0 - cw, 12.0, cw, 34.0, 17.0, cv::SURFACE);
-        widgets::glyph(ctx, c, "X", 621.0 - cw, 29.0);
-        c.text_mid(&ctx.text, Face::Bold, chip, 652.0 - cw, 29.0, 15.0, cv::PURPLE_DARK);
+        widgets::glyph(ctx, c, "X", 624.0 - cw, 29.0);
+        c.text_mid(&ctx.text, Face::Bold, chip, 654.0 - cw, 29.0, 15.0, cv::SOFT);
 
-        // The unit's name, with its neighbours on L and R.
-        let label = if episode.label.is_empty() { episode.group.clone() } else { episode.label.clone() };
-        c.text_center(&ctx.text, Face::Bold, &label, cv::W / 2.0, 82.0, 18.0, cv::PURPLE);
-        let title = ctx.text.fit(Face::Title, &episode.title, 32.0, 380.0);
-        c.text_center(&ctx.text, Face::Title, &title, cv::W / 2.0, 116.0, 32.0, cv::INK);
-        if k > 0 {
-            let prev = ctx.text.fit(Face::Bold, unit_name(&book.info.episodes[k - 1]), 14.0, 90.0);
-            let w = widgets::glyph(ctx, c, "L", 22.0, 102.0);
-            c.text_mid(&ctx.text, Face::Bold, &prev, 28.0 + w, 102.0, 14.0, cv::MUTED);
-        }
-        if k + 1 < book.info.episodes.len() {
-            let next = ctx.text.fit(Face::Bold, unit_name(&book.info.episodes[k + 1]), 14.0, 90.0);
-            let x = c.text_right(&ctx.text, Face::Bold, &next, 592.0, 102.0, 14.0, cv::MUTED);
-            let _ = x;
-            widgets::glyph(ctx, c, "R", 600.0, 102.0);
+        let name = unit_name(&episode);
+        let title =
+            if episode.label.is_empty() || episode.title.is_empty() { String::new() } else { episode.title.clone() };
+        if title.is_empty() {
+            let label = ctx.text.fit(Face::Title, name, 34.0, 580.0);
+            c.text_center(&ctx.text, Face::Title, &label, cv::W / 2.0, 96.0, 34.0, cv::INK);
+        } else {
+            c.text_center(&ctx.text, Face::Bold, name, cv::W / 2.0, 74.0, 16.0, cv::MUTED);
+            let title = ctx.text.fit(Face::Title, &title, 34.0, 580.0);
+            c.text_center(&ctx.text, Face::Title, &title, cv::W / 2.0, 108.0, 34.0, cv::INK);
         }
 
-        let state = here(&book, &episode);
-        let ready = state != Here::Missing;
+        let ready = here(&book, &episode) != Here::Missing;
         let words = self.lesson.as_ref().map_or(episode.words as usize, |l| l.words.len());
-        let noun = if self.lesson.as_ref().is_some_and(Lesson::chinese) { "n_chars" } else { "n_words" };
-        let (seen, learned) = self.lesson.as_ref().map_or((0, 0), |l| {
+        let chinese = self.lesson.as_ref().is_some_and(Lesson::chinese);
+        let noun = if chinese { "n_chars" } else { "n_words" };
+        let today = wordbook::today();
+        let (seen, learned, due) = self.lesson.as_ref().map_or((0, 0, 0), |l| {
             (
                 l.words.iter().filter(|w| ctx.progress.seen(&w.id)).count(),
                 l.words.iter().filter(|w| ctx.progress.learned(&w.id)).count(),
+                l.words.iter().filter(|w| ctx.progress.is_due(&w.id, today) || ctx.progress.is_mistake(&w.id)).count(),
             )
         });
         let subs = [
             fill(noun, &[&words]),
-            if seen > 0 { fill("seen_of", &[&seen, &words]) } else { t("not_seen").to_string() },
+            if seen > 0 {
+                fill("seen_of", &[&seen, &words])
+            } else if !chinese {
+                t("learn_phonics_sub").to_string()
+            } else {
+                t("not_seen").to_string()
+            },
             if learned > 0 { fill("learned_of", &[&learned, &words]) } else { t("not_practised").to_string() },
+            if due > 0 {
+                fill("due_n", &[&due])
+            } else if learned > 0 {
+                t("all_caught_up").to_string()
+            } else {
+                t("memory_sub").to_string()
+            },
         ];
-        // The modes, as the prototype: resting ones smaller and faded, the
-        // chosen one raised with a white gap and a ring round it and its edge.
-        let mut order = [0usize, 1, 2];
+
+        // Four equal-width mode cards (`138x192`, 12px gap, 588px total centered in 640px).
+        let mut order = [0usize, 1, 2, 3];
         order.sort_by(|a, b| self.lift[*a].total_cmp(&self.lift[*b]));
         for m in order {
             let (key, color, dark) = MODES[m];
             let lift = if ready { self.lift[m] } else { 0.0 };
-            let (w, h, r) = (176.0, 196.0, 30.0);
-            let cx = 124.0 + m as f32 * 196.0;
-            let (x, y) = (cx - w / 2.0, 156.0);
-            let c = &c.zoomed(0.94 + 0.09 * lift, cx, y + h / 2.0, -4.0 * lift);
+            let (w, h, r) = (138.0, 192.0, 24.0);
+            let cx = 26.0 + w / 2.0 + m as f32 * (w + 12.0);
+            let (x, y) = (cx - w / 2.0, 158.0);
+            let c = &c.zoomed(0.95 + 0.07 * lift, cx, y + h / 2.0, -4.0 * lift);
             let (color, dark) = if ready { (color, dark) } else { (cv::rgb(0x9a98a8), cv::rgb(0x76748a)) };
-            let depth = 7.0 + 2.0 * lift;
+            let depth = 6.0 + 2.0 * lift;
             if lift > 0.01 {
-                widgets::round(ctx, c, x - 9.0, y - 9.0, w + 18.0, h + depth + 18.0, r + 9.0, cv::faded(color, lift));
-                widgets::round(ctx, c, x - 5.0, y - 5.0, w + 10.0, h + depth + 10.0, r + 5.0, cv::WHITE);
+                widgets::round(ctx, c, x - 8.0, y - 8.0, w + 16.0, h + depth + 16.0, r + 8.0, cv::faded(color, lift));
+                widgets::round(ctx, c, x - 4.0, y - 4.0, w + 8.0, h + depth + 8.0, r + 4.0, cv::WHITE);
             }
             widgets::round(ctx, c, x, y, w, h + depth, r, dark);
             widgets::round(ctx, c, x, y, w, h, r, color);
-            let icon_y = y + 62.0;
+            let icon_y = y + 58.0;
             match m {
-                0 => widgets::headphones(c, cx, icon_y, 68.0, cv::WHITE),
-                1 => widgets::cards(c, cx, icon_y, 68.0, cv::WHITE, color),
-                _ => widgets::keyboard(c, cx, icon_y, 68.0, cv::WHITE, color),
+                0 => widgets::headphones(c, cx, icon_y, 56.0, cv::WHITE),
+                1 => widgets::cards(c, cx, icon_y, 56.0, cv::WHITE, color),
+                2 => widgets::keyboard(c, cx, icon_y, 56.0, cv::WHITE, color),
+                _ => widgets::memory_icon(c, cx, icon_y, 56.0, cv::WHITE, color),
             }
-            widgets::spaced(ctx, c, Face::Title, t(key), (cx, y + 126.0), 34.0, 3.0, true, cv::WHITE);
-            c.text_center(&ctx.text, Face::Bold, &subs[m], cx, y + 162.0, 15.0, alpha(cv::WHITE, 0.92));
-            let veil = if ready { 0.3 * (1.0 - lift) } else { 0.72 };
+            let title_lbl = t(key);
+            let title_sz = widgets::fit_size(&ctx.text, Face::Title, title_lbl, 28.0, 18.0, w - 18.0);
+            c.text_center(&ctx.text, Face::Title, title_lbl, cx, y + 122.0, title_sz, cv::WHITE);
+            let sub = ctx.text.fit(Face::Bold, &subs[m], 13.5, w - 16.0);
+            c.text_center(&ctx.text, Face::Bold, &sub, cx, y + 158.0, 13.5, alpha(cv::WHITE, 0.92));
+            let veil = if ready { 0.28 * (1.0 - lift) } else { 0.72 };
             if veil > 0.005 {
                 widgets::round(ctx, c, x, y, w, h + depth, r, alpha(cv::WHITE, veil));
             }
@@ -217,19 +245,28 @@ impl Screen for UnitPage {
                 }
             }
         }
-        let a = if ready { t("start_mode") } else { t("download") };
-        widgets::hints(
-            ctx,
-            c,
-            &[
-                ("A", a),
-                ("←→", t("choose")),
-                ("L", t("prev_unit")),
-                ("R", t("next_unit")),
-                ("X", t("pick_textbook")),
-                ("B", t("back")),
-            ],
-            false,
-        );
+
+        if ready {
+            widgets::hints(
+                ctx,
+                c,
+                &[
+                    ("A", t("start_mode")),
+                    ("←→", t("choose")),
+                    ("Y", t("print_sheet")),
+                    ("L/R", t("switch_unit")),
+                    ("X", t("pick_textbook")),
+                    ("B", t("back")),
+                ],
+                false,
+            );
+        } else {
+            widgets::hints(
+                ctx,
+                c,
+                &[("A", t("download")), ("L/R", t("switch_unit")), ("X", t("pick_textbook")), ("B", t("back"))],
+                false,
+            );
+        }
     }
 }

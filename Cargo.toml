@@ -1,7 +1,7 @@
 [package]
 name = "wordbook"
 description = "My Pocket Vocabulary: listen to, learn and spell the words of a textbook unit, for children on Gizlet handhelds."
-version = "0.2.3"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.88"
@@ -25,6 +25,7 @@ ui = ["dep:raylib-sys", "dep:rayui", "dep:gizlet-device-input"]
 gizlet-os = ["ui", "rayui/gizlet-os", "gizlet-device-input/evdev"]
 
 [dependencies]
+ab_glyph = "0.2"
 flate2 = "1"
 gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v1.4.2", features = ["raylib"], optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

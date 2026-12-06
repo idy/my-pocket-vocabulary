@@ -1,28 +1,55 @@
-//! Practice: hear the word, see its picture and meaning, and spell it on a
-//! small keyboard (see wordbook::practice). The D-pad moves on the keys, A
-//! presses one, X lights the next letter, Y reads the word again, B leaves.
-//! A wrong key flashes red and fills nothing. Each word's first try goes to
-//! the history; the result shows how many were right the first time and
-//! which need more practice.
+//! Practice and shared 10-key spelling session reused by Practice, Memory
+//! Review, and Mistakes Book drills.
+//!
+//! Hear the word, see its picture and meaning, and spell it on a small
+//! keyboard (see wordbook::practice). The D-pad moves on the keys, A presses
+//! one, X lights the next letter, Y reads the word again, B leaves. A wrong
+//! key flashes red and fills nothing. Each word's first try goes to the
+//! history under the active mode (`practice`, `review`, or `mistakes`).
 
 use super::app::{Ctx, Nav, Screen};
 use super::canvas::{self as cv, alpha, Canvas};
 use super::input::Button;
 use super::text::Face;
 use super::widgets;
+use raylib_sys::Color;
 use wordbook::i18n::{fill, t};
-use wordbook::lesson::{self, Lesson};
+use wordbook::lesson::{self, Lesson, Word};
 use wordbook::practice::{columns, is_han, keyboard, practisable, Round, Spelling};
 
 const FLASH: f64 = 0.38;
 const NEXT_AFTER: f64 = 1.3;
 
-pub struct Practice {
-    lesson: Lesson,
-    chinese: bool,
-    /// Decoy characters for Chinese: the characters of the whole book.
-    pool: Vec<char>,
-    round: Round,
+/// One item in a spelling session (strictly single-language within one session).
+#[derive(Clone, Debug)]
+pub struct SpellItem {
+    pub word: Word,
+    pub lesson_id: String,
+    pub unit_caption: Option<String>,
+}
+
+/// Action returned by `SpellSession::update` so wrapper screens (`Practice`,
+/// `Review`, `Mistakes` drill) can handle restart or `L/R` scope changes.
+pub enum SpellOutcome {
+    Stay,
+    Pop,
+    Restart,
+    SwitchScope(i32),
+}
+
+/// Reusable 10/12-key spelling interaction engine shared by Practice, Review and Mistakes.
+pub struct SpellSession {
+    pub title: String,
+    pub scope_pill: Option<String>,
+    pub mode: &'static str,
+    pub accent: Color,
+    pub accent_dark: Color,
+    pub show_boxes: bool,
+    pub allow_scope_switch: bool,
+    pub items: Vec<SpellItem>,
+    pub chinese: bool,
+    pub pool: Vec<char>,
+    pub round: Round,
     spelling: Option<Spelling>,
     keys: Vec<char>,
     focus: usize,
@@ -32,44 +59,53 @@ pub struct Practice {
     filled_at: Option<(usize, f64)>,
     choice: usize,
     result_at: f64,
+    /// Number of active mistakes graduated (`box >= 2`) during this round.
+    pub cleared_mistakes: usize,
 }
 
-fn book_characters(lesson: &Lesson) -> Vec<char> {
-    let mut chars: Vec<char> = Vec::new();
-    let mut add = |l: &Lesson| {
-        for w in &l.words {
-            for ch in w.word.chars().filter(|c| is_han(*c)) {
-                if !chars.contains(&ch) {
-                    chars.push(ch);
-                }
+impl SpellSession {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        ctx: &mut Ctx,
+        title: String,
+        scope_pill: Option<String>,
+        mode: &'static str,
+        accent: Color,
+        accent_dark: Color,
+        show_boxes: bool,
+        allow_scope_switch: bool,
+        items: Vec<SpellItem>,
+        chinese: bool,
+        pool: Vec<char>,
+    ) -> SpellSession {
+        let mut chars = title.clone();
+        if let Some(p) = &scope_pill {
+            chars.push_str(p);
+        }
+        for c in &pool {
+            chars.push(*c);
+        }
+        for it in &items {
+            chars.push_str(&it.word.word);
+            chars.push_str(&it.word.meaning);
+            chars.push_str(&it.word.example);
+            if let Some(u) = &it.unit_caption {
+                chars.push_str(u);
             }
         }
-    };
-    add(lesson);
-    if let Some(book) = lesson.dir.parent() {
-        if let Ok(entries) = std::fs::read_dir(book) {
-            for entry in entries.flatten() {
-                if entry.path() != lesson.dir {
-                    if let Ok(other) = lesson::load(&entry.path()) {
-                        add(&other);
-                    }
-                }
-            }
-        }
-    }
-    chars
-}
+        ctx.text.need(&chars);
 
-impl Practice {
-    pub fn new(ctx: &mut Ctx, lesson: Lesson) -> Practice {
-        let chinese = lesson.chinese();
-        let pool = if chinese { book_characters(&lesson) } else { Vec::new() };
-        ctx.text.need(&pool.iter().collect::<String>());
-        let words: Vec<usize> =
-            (0..lesson.words.len()).filter(|&k| practisable(&lesson.words[k].word, chinese)).collect();
-        let round = Round::new(&words, &mut ctx.rng);
-        let mut p = Practice {
-            lesson,
+        let indices: Vec<usize> = (0..items.len()).filter(|&k| practisable(&items[k].word.word, chinese)).collect();
+        let round = Round::new(&indices, &mut ctx.rng);
+        let mut s = SpellSession {
+            title,
+            scope_pill,
+            mode,
+            accent,
+            accent_dark,
+            show_boxes,
+            allow_scope_switch,
+            items,
             chinese,
             pool,
             round,
@@ -82,9 +118,23 @@ impl Practice {
             filled_at: None,
             choice: 0,
             result_at: 0.0,
+            cleared_mistakes: 0,
         };
-        p.setup(ctx);
-        p
+        s.setup(ctx);
+        s
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.round.words == 0
+    }
+
+    pub fn restart(&mut self, ctx: &mut Ctx) {
+        let indices: Vec<usize> =
+            (0..self.items.len()).filter(|&k| practisable(&self.items[k].word.word, self.chinese)).collect();
+        self.round = Round::new(&indices, &mut ctx.rng);
+        self.choice = 0;
+        self.cleared_mistakes = 0;
+        self.setup(ctx);
     }
 
     fn setup(&mut self, ctx: &mut Ctx) {
@@ -97,7 +147,7 @@ impl Practice {
             self.result_at = ctx.time;
             return;
         };
-        let word = self.lesson.words[k].clone();
+        let word = self.items[k].word.clone();
         self.spelling = Some(Spelling::new(&word.word, self.chinese));
         self.keys = keyboard(&word.word, self.chinese, &self.pool, &mut ctx.rng);
         self.focus = 0;
@@ -114,27 +164,33 @@ impl Practice {
             if spelling.done() {
                 self.right_at = Some(ctx.time);
                 let clean = spelling.clean();
-                let word = self.lesson.words[self.round.current().unwrap_or(0)].clone();
+                let item = self.items[self.round.current().unwrap_or(0)].clone();
                 if let Some(right) = self.round.finish(clean) {
-                    ctx.record_practice(&word.id, &self.lesson.id, right);
+                    let was_mistake = ctx.progress.is_mistake(&item.word.id);
+                    ctx.record_mode(&item.word.id, &item.lesson_id, self.mode, right);
+                    if was_mistake && !ctx.progress.is_mistake(&item.word.id) {
+                        self.cleared_mistakes += 1;
+                    }
                 }
-                ctx.sound.play([word.audio.clone()]);
+                ctx.sound.play([item.word.audio.clone()]);
             }
         } else {
             self.wrong = Some((key, ctx.time));
         }
     }
-}
 
-impl Screen for Practice {
-    fn update(&mut self, ctx: &mut Ctx) -> Nav {
-        if self.round.words == 0 {
-            ctx.toast(t("nothing_to_practise"));
-            return Nav::Pop;
-        }
+    pub fn update(&mut self, ctx: &mut Ctx) -> SpellOutcome {
         let i = &ctx.input;
         if i.pressed(Button::B) {
-            return Nav::Pop;
+            return SpellOutcome::Pop;
+        }
+        if self.allow_scope_switch {
+            if i.pressed(Button::L) {
+                return SpellOutcome::SwitchScope(-1);
+            }
+            if i.pressed(Button::R) {
+                return SpellOutcome::SwitchScope(1);
+            }
         }
         if self.round.over() && self.right_at.is_none_or(|at| ctx.time - at > NEXT_AFTER) {
             if self.spelling.is_some() {
@@ -145,22 +201,17 @@ impl Screen for Practice {
                 self.choice = 1 - self.choice;
             } else if i.pressed(Button::A) {
                 if self.choice == 1 {
-                    return Nav::Pop;
+                    return SpellOutcome::Pop;
                 }
-                let words: Vec<usize> = (0..self.lesson.words.len())
-                    .filter(|&k| practisable(&self.lesson.words[k].word, self.chinese))
-                    .collect();
-                self.round = Round::new(&words, &mut ctx.rng);
-                self.choice = 0;
-                self.setup(ctx);
+                return SpellOutcome::Restart;
             }
-            return Nav::Stay;
+            return SpellOutcome::Stay;
         }
         if let Some(at) = self.right_at {
             if ctx.time - at > NEXT_AFTER {
                 self.setup(ctx);
             }
-            return Nav::Stay;
+            return SpellOutcome::Stay;
         }
         if self.wrong.is_some_and(|(_, at)| ctx.time - at > FLASH) {
             self.wrong = None;
@@ -176,7 +227,7 @@ impl Screen for Practice {
             self.focus -= cols;
         } else if i.pressed(Button::Down) && self.focus + cols < n {
             self.focus += cols;
-        } else if i.pressed(Button::A) {
+        } else if i.pressed(Button::A) && n > 0 {
             self.press(ctx, self.focus);
         } else if i.pressed(Button::X) {
             if let Some(want) = self.spelling.as_mut().and_then(Spelling::hint) {
@@ -187,42 +238,75 @@ impl Screen for Practice {
             }
         } else if i.pressed(Button::Y) {
             if let Some(k) = self.round.current() {
-                ctx.sound.play([self.lesson.words[k].audio.clone()]);
+                ctx.sound.play([self.items[k].word.audio.clone()]);
             }
         }
-        Nav::Stay
+        SpellOutcome::Stay
     }
 
-    fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
+    pub fn draw(&mut self, ctx: &mut Ctx, c: &Canvas, restart_label: &str, back_label: &str) {
         if self.spelling.is_none() {
-            self.draw_result(ctx, c);
+            self.draw_result(ctx, c, restart_label, back_label);
             return;
         }
-        let Some(k) = self.round.current().or_else(|| self.right_at.and(self.round.first_right.last().copied())) else {
+        let Some(k) = self
+            .round
+            .current()
+            .or_else(|| self.right_at.and(self.round.first_right.last().copied()))
+            .or_else(|| self.right_at.and(self.round.slipped.last().copied()))
+        else {
             return;
         };
-        let word = self.lesson.words[k].clone();
+        let item = self.items[k].clone();
+        let word = &item.word;
         let (pos, total) = self.round.progress();
         let done = pos + usize::from(self.right_at.is_some() && !self.round.over());
-        c.text_mid(&ctx.text, Face::Title, t("practice"), 24.0, 31.0, 23.0, cv::INK);
-        widgets::bar(c, 104.0, 24.0, 440.0, 13.0, done as f32 / total.max(1) as f32, cv::PURPLE);
+        let tw = c.text_mid(&ctx.text, Face::Title, &self.title, 24.0, 31.0, 22.0, cv::INK);
+        let bar_x = (24.0 + tw + 14.0).max(104.0);
+        let right_edge = if let Some(pill) = &self.scope_pill {
+            let text = ctx.text.fit(Face::Bold, pill, 12.5, 190.0);
+            let pw = ctx.text.measure(Face::Bold, &text, 12.5) + 22.0;
+            let px = 616.0 - pw;
+            c.fill(px, 16.0, pw, 28.0, 14.0, alpha(self.accent, 0.14));
+            c.text_center(&ctx.text, Face::Bold, &text, px + pw / 2.0, 30.0, 12.5, self.accent_dark);
+            px - 10.0
+        } else {
+            616.0
+        };
         let count = format!("{} / {total}", (pos + 1).min(total));
-        c.text_right(&ctx.text, Face::Bold, &count, 616.0, 31.0, 16.0, cv::MUTED);
+        let count_left = c.text_right(&ctx.text, Face::Bold, &count, right_edge, 31.0, 15.0, cv::MUTED);
+        let bar_w = (count_left - 12.0 - bar_x).max(60.0);
+        widgets::bar(c, bar_x, 24.0, bar_w, 13.0, done as f32 / total.max(1) as f32, self.accent);
 
-        // The prompt: picture, meaning and the speaker.
+        // The prompt: picture, meaning, optional memory box indicator, and speaker.
         let meaning = if self.chinese { blank(&word.meaning, &word.word) } else { word.meaning.clone() };
-        let size = widgets::fit_size(&ctx.text, Face::Title, &meaning, 32.0, 18.0, 360.0);
-        let mw = ctx.text.measure(Face::Title, &meaning, size).max(60.0);
-        let x0 = (cv::W - (128.0 + 22.0 + mw)) / 2.0;
+        let size = widgets::fit_size(&ctx.text, Face::Title, &meaning, 30.0, 18.0, 340.0);
+        let min_block = if self.show_boxes { 230.0 } else { 150.0 };
+        let mw = ctx.text.measure(Face::Title, &meaning, size).max(min_block);
+        let x0 = ((cv::W - (128.0 + 22.0 + mw)) / 2.0).max(36.0);
+        let right_max = (cv::W - 24.0 - (x0 + 150.0)).max(140.0);
         c.fill(x0 - 2.0, 66.0, 132.0, 132.0, 24.0, cv::LINE);
         widgets::picture(ctx, c, word.image.as_deref(), x0, 68.0, 128.0, 128.0, 22.0);
-        c.text_mid(&ctx.text, Face::Title, &meaning, x0 + 150.0, 112.0, size, cv::INK);
+        let meaning_y = if self.show_boxes && !self.chinese { 98.0 } else { 108.0 };
+        c.text_mid(&ctx.text, Face::Title, &meaning, x0 + 150.0, meaning_y, size, cv::INK);
         if self.chinese && !word.example.is_empty() {
-            let ex = ctx.text.fit(Face::Bold, &blank(&word.example, &word.word), 17.0, 360.0);
-            c.text_mid(&ctx.text, Face::Bold, &ex, x0 + 150.0, 142.0, 17.0, cv::MUTED);
+            let ex = ctx.text.fit(Face::Bold, &blank(&word.example, &word.word), 16.0, right_max);
+            c.text_mid(&ctx.text, Face::Bold, &ex, x0 + 150.0, 136.0, 16.0, cv::MUTED);
+        } else if self.show_boxes {
+            if let Some(st) = ctx.progress.memory_state(&word.id) {
+                let box_lbl = fill("box_n", &[&st.box_idx]);
+                let sub = match &item.unit_caption {
+                    Some(u) => format!("{box_lbl} · {u}"),
+                    None => box_lbl,
+                };
+                let sub = ctx.text.fit(Face::Bold, &sub, 13.5, right_max);
+                c.text_mid(&ctx.text, Face::Bold, &sub, x0 + 150.0, 127.0, 13.5, cv::MUTED);
+                widgets::box_dots(c, x0 + 150.0 + 65.0, 143.0, st.box_idx, st.is_mistake());
+            }
         }
-        c.circle(x0 + 171.0, 172.0, 21.0, cv::rgb(0xfef3c7));
-        widgets::speaker(c, x0 + 171.0, 172.0, 24.0, cv::rgb(0xb45309), ctx.time, ctx.sound.busy());
+        let sp_y = if self.show_boxes && !self.chinese { 176.0 } else { 172.0 };
+        c.circle(x0 + 171.0, sp_y, 19.0, cv::rgb(0xfef3c7));
+        widgets::speaker(c, x0 + 171.0, sp_y, 22.0, cv::rgb(0xb45309), ctx.time, ctx.sound.busy());
 
         // The slots.
         let spelling = self.spelling.clone().unwrap_or_else(|| Spelling::new(&word.word, self.chinese));
@@ -256,17 +340,17 @@ impl Screen for Practice {
             let (rim, fill) = if won {
                 (cv::GREEN, cv::GREEN_SOFT)
             } else if current {
-                (cv::PURPLE, cv::WHITE)
+                (self.accent, cv::WHITE)
             } else {
                 (cv::LINE, cv::WHITE)
             };
             if current {
-                c.fill(sx - 4.0, sy - 4.0, sw + 8.0, sh + 8.0, 15.0, cv::rgb(0xe4ddff));
+                c.fill(sx - 4.0, sy - 4.0, sw + 8.0, sh + 8.0, 15.0, alpha(self.accent, 0.22));
             }
             c.fill(sx, sy, sw, sh, 12.0, rim);
             c.fill(sx + 3.0, sy + 3.0, sw - 6.0, sh - 6.0, 9.0, fill);
             if spelling.filled[i] {
-                let ink = if won { cv::GREEN_DARK } else { cv::PURPLE_DARK };
+                let ink = if won { cv::GREEN_DARK } else { self.accent_dark };
                 c.text_center(&ctx.text, Face::Title, &ch, x + w / 2.0, 240.0, fs * grow, ink);
             }
             x += w + 6.0;
@@ -308,7 +392,7 @@ impl Screen for Practice {
                 widgets::block(c, x, y, kw, kh, 16.0, cv::CORAL, cv::CORAL_DARK, 5.0);
                 c.text_center(&ctx.text, Face::Title, &label, x + kw / 2.0, y + kh / 2.0, font, cv::WHITE);
             } else if focused {
-                widgets::block(c, x, y, kw, kh, 16.0, cv::PURPLE, cv::PURPLE_DARK, 5.0);
+                widgets::block(c, x, y, kw, kh, 16.0, self.accent, self.accent_dark, 5.0);
                 c.text_center(&ctx.text, Face::Title, &label, x + kw / 2.0, y + kh / 2.0, font, cv::WHITE);
             } else {
                 if self.hint == Some(k) {
@@ -326,17 +410,16 @@ impl Screen for Practice {
                 c.text_center(&ctx.text, Face::Title, &label, x + kw / 2.0, y + kh / 2.0, font, cv::INK);
             }
         }
-        widgets::hints(
-            ctx,
-            c,
-            &[("A", t("press")), ("←→", t("move")), ("X", t("hint")), ("Y", t("hear_again")), ("B", t("quit"))],
-            false,
-        );
+        let mut hints: Vec<(&str, &str)> =
+            vec![("A", t("press")), ("←→", t("move")), ("X", t("hint")), ("Y", t("hear_again"))];
+        if self.allow_scope_switch {
+            hints.push(("L/R", t("scope")));
+        }
+        hints.push(("B", t("quit")));
+        widgets::hints(ctx, c, &hints, false);
     }
-}
 
-impl Practice {
-    fn draw_result(&mut self, ctx: &mut Ctx, c: &Canvas) {
+    fn draw_result(&mut self, ctx: &mut Ctx, c: &Canvas, restart_label: &str, back_label: &str) {
         let stars = self.round.stars();
         let since = (ctx.time - self.result_at) as f32;
         for s in 0..3 {
@@ -355,38 +438,175 @@ impl Practice {
             2 => t("result_2"),
             _ => t("result_1"),
         };
-        c.text_center(&ctx.text, Face::Title, title, cv::W / 2.0, 196.0, 34.0, cv::INK);
+        c.text_center(&ctx.text, Face::Title, title, cv::W / 2.0, 192.0, 34.0, cv::INK);
         let right = fill("first_right", &[&self.round.first_right.len(), &self.round.words]);
-        c.text_center(&ctx.text, Face::Bold, &right, cv::W / 2.0, 234.0, 19.0, cv::SOFT);
-        let mut slipped: Vec<String> = self.round.slipped.iter().map(|&k| self.lesson.words[k].word.clone()).collect();
+        let summary = if self.cleared_mistakes > 0 {
+            format!("{right} · {}", fill("cleared_count", &[&self.cleared_mistakes]))
+        } else {
+            right
+        };
+        c.text_center(&ctx.text, Face::Bold, &summary, cv::W / 2.0, 230.0, 18.0, cv::SOFT);
+
+        let mut slipped: Vec<String> = self.round.slipped.iter().map(|&k| self.items[k].word.word.clone()).collect();
         slipped.dedup();
         if !slipped.is_empty() {
-            c.text_center(&ctx.text, Face::Bold, t("to_practise"), cv::W / 2.0, 266.0, 14.0, cv::MUTED);
+            c.text_center(&ctx.text, Face::Bold, t("to_practise"), cv::W / 2.0, 264.0, 14.0, cv::MUTED);
             let widths: Vec<f32> =
                 slipped.iter().take(6).map(|w| ctx.text.measure(Face::Bold, w, 16.0) + 24.0).collect();
             let total: f32 = widths.iter().sum::<f32>() + 8.0 * (widths.len() as f32 - 1.0);
             let mut x = (cv::W - total.min(600.0)) / 2.0;
             for (w, word) in widths.iter().zip(slipped.iter()) {
-                c.fill(x, 280.0, *w, 30.0, 12.0, cv::CORAL_SOFT);
-                c.text_center(&ctx.text, Face::Bold, word, x + w / 2.0, 295.0, 16.0, cv::CORAL_DARK);
+                c.fill(x, 278.0, *w, 30.0, 12.0, cv::CORAL_SOFT);
+                c.text_center(&ctx.text, Face::Bold, word, x + w / 2.0, 293.0, 16.0, cv::CORAL_DARK);
                 x += w + 8.0;
             }
         }
-        for (k, label) in [t("practise_again"), t("back")].iter().enumerate() {
+        for (k, label) in [restart_label, back_label].iter().enumerate() {
             let x = cv::W / 2.0 - 179.0 + k as f32 * 188.0;
             let focused = k == self.choice;
             if focused {
-                widgets::block(c, x, 346.0, 170.0, 58.0, 18.0, cv::PURPLE, cv::PURPLE_DARK, 5.0);
+                widgets::block(c, x, 346.0, 170.0, 58.0, 18.0, self.accent, self.accent_dark, 5.0);
             } else {
                 widgets::card(c, x, 346.0, 170.0, 58.0, 18.0, false);
             }
             let ink = if focused { cv::WHITE } else { cv::INK };
-            c.text_center(&ctx.text, Face::Title, label, x + 85.0, 375.0, 22.0, ink);
+            c.text_center(&ctx.text, Face::Title, label, x + 85.0, 375.0, 21.0, ink);
         }
         if stars == 3 {
             widgets::confetti(c, since);
         }
         widgets::hints(ctx, c, &[("A", t("ok")), ("←→", t("choose")), ("B", t("back"))], false);
+    }
+}
+
+pub fn book_characters(lesson: &Lesson) -> Vec<char> {
+    let mut chars: Vec<char> = Vec::new();
+    let mut add = |l: &Lesson| {
+        for w in &l.words {
+            for ch in w.word.chars().filter(|c| is_han(*c)) {
+                if !chars.contains(&ch) {
+                    chars.push(ch);
+                }
+            }
+        }
+    };
+    add(lesson);
+    if let Some(book) = lesson.dir.parent() {
+        if let Ok(entries) = std::fs::read_dir(book) {
+            for entry in entries.flatten() {
+                if entry.path() != lesson.dir {
+                    if let Ok(other) = lesson::load(&entry.path()) {
+                        add(&other);
+                    }
+                }
+            }
+        }
+    }
+    chars
+}
+
+/// Standard unit Practice screen.
+pub struct Practice {
+    session: SpellSession,
+}
+
+impl Practice {
+    pub fn new(ctx: &mut Ctx, lesson: Lesson) -> Practice {
+        let chinese = lesson.chinese();
+        let pool = if chinese { book_characters(&lesson) } else { Vec::new() };
+        let items: Vec<SpellItem> = lesson
+            .words
+            .into_iter()
+            .map(|word| SpellItem { word, lesson_id: lesson.id.clone(), unit_caption: None })
+            .collect();
+        let session = SpellSession::new(
+            ctx,
+            t("practice").to_string(),
+            None,
+            "practice",
+            cv::PURPLE,
+            cv::PURPLE_DARK,
+            false,
+            false,
+            items,
+            chinese,
+            pool,
+        );
+        Practice { session }
+    }
+}
+
+impl Screen for Practice {
+    fn update(&mut self, ctx: &mut Ctx) -> Nav {
+        if self.session.is_empty() {
+            ctx.toast(t("nothing_to_practise"));
+            return Nav::Pop;
+        }
+        match self.session.update(ctx) {
+            SpellOutcome::Stay => Nav::Stay,
+            SpellOutcome::Pop => Nav::Pop,
+            SpellOutcome::Restart => {
+                self.session.restart(ctx);
+                Nav::Stay
+            }
+            SpellOutcome::SwitchScope(_) => Nav::Stay,
+        }
+    }
+
+    fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
+        self.session.draw(ctx, c, t("practise_again"), t("back"));
+    }
+}
+
+/// Mistakes-book drill screen writing `m: "mistakes"`.
+pub struct SpellScreen {
+    session: SpellSession,
+}
+
+impl SpellScreen {
+    pub fn mistakes(
+        ctx: &mut Ctx,
+        scope_label: String,
+        chinese: bool,
+        items: Vec<SpellItem>,
+        pool: Vec<char>,
+    ) -> SpellScreen {
+        let session = SpellSession::new(
+            ctx,
+            t("fix_mistakes").to_string(),
+            Some(scope_label),
+            "mistakes",
+            cv::CORAL,
+            cv::CORAL_DARK,
+            true,
+            false,
+            items,
+            chinese,
+            pool,
+        );
+        SpellScreen { session }
+    }
+}
+
+impl Screen for SpellScreen {
+    fn update(&mut self, ctx: &mut Ctx) -> Nav {
+        if self.session.is_empty() {
+            ctx.toast(t("nothing_to_practise"));
+            return Nav::Pop;
+        }
+        match self.session.update(ctx) {
+            SpellOutcome::Stay => Nav::Stay,
+            SpellOutcome::Pop => Nav::Pop,
+            SpellOutcome::Restart => {
+                self.session.restart(ctx);
+                Nav::Stay
+            }
+            SpellOutcome::SwitchScope(_) => Nav::Stay,
+        }
+    }
+
+    fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
+        self.session.draw(ctx, c, t("practise_again"), t("back"));
     }
 }
 

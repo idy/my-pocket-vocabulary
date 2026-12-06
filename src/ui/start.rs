@@ -1,11 +1,14 @@
-//! The start page: Continue with the unit being learned, or a language to
-//! learn. Left and right choose, A opens, B quits. Before the catalogue has
-//! come it says so, and A asks for it again.
+//! The start page: Continue with the unit being learned, optional Review today
+//! and Mistakes Book tiles (shown whenever due/mistake words exist in local
+//! history), and the languages to learn, all on the 3D perspective shelf.
+//! Left and right choose, A opens, B quits.
 
 use super::app::{Ctx, Nav, Screen};
 use super::browse;
 use super::canvas::{self as cv, alpha, Canvas, Target};
 use super::input::Button;
+use super::mistakes::Mistakes;
+use super::review::Review;
 use super::shelf::Shelf;
 use super::text::Face;
 use super::unit::UnitPage;
@@ -15,9 +18,11 @@ use std::path::PathBuf;
 use wordbook::i18n::{fill, t};
 use wordbook::tree::{self, Node};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum Tile {
     Continue(String),
+    Review(usize),
+    Mistakes(usize),
     Language(String),
 }
 
@@ -37,7 +42,7 @@ pub struct Start {
     // Only bake visible tiles, including their focus ring, before drawing the main frame.
     faces: HashMap<usize, (bool, Target)>,
     current: Option<Current>,
-    read_at: Option<u64>,
+    read_at: Option<(u64, usize, usize, usize)>,
 }
 
 /// The middle of the row of tiles, and their height.
@@ -52,17 +57,35 @@ impl Start {
         Start { row: Shelf::new(0), faces: HashMap::new(), current: None, read_at: None }
     }
 
+    fn counts(ctx: &Ctx) -> (usize, usize) {
+        let due = ctx.index.due_count(&ctx.progress, wordbook::today());
+        let mistakes = ctx.index.mistake_count(&ctx.progress);
+        (due, mistakes)
+    }
+
+    fn stamp(ctx: &Ctx) -> (u64, usize, usize, usize) {
+        let (due, mistakes) = Self::counts(ctx);
+        (ctx.status.finished, due, mistakes, ctx.progress.learned_count())
+    }
+
     fn tiles(&self, ctx: &Ctx) -> Vec<Tile> {
         let mut tiles = Vec::new();
         if let Some(unit) = ctx.settings.unit.as_ref().filter(|u| tree::unit(&ctx.tree, u).is_some()) {
             tiles.push(Tile::Continue(unit.clone()));
+        }
+        let (due, mistakes) = Self::counts(ctx);
+        if due > 0 {
+            tiles.push(Tile::Review(due));
+        }
+        if mistakes > 0 {
+            tiles.push(Tile::Mistakes(mistakes));
         }
         tiles.extend(ctx.tree.iter().map(|n| Tile::Language(n.path.clone())));
         tiles
     }
 
     fn read_current(&mut self, ctx: &mut Ctx) {
-        self.read_at = Some(ctx.status.finished);
+        self.read_at = Some(Self::stamp(ctx));
         self.faces.clear();
         self.current = None;
         let Some(path) = ctx.settings.unit.clone() else { return };
@@ -104,13 +127,14 @@ fn textbooks(node: &Node) -> usize {
 fn tile_width(tile: &Tile) -> f32 {
     match tile {
         Tile::Continue(_) => 262.0,
+        Tile::Review(_) | Tile::Mistakes(_) => 176.0,
         Tile::Language(_) => 150.0,
     }
 }
 
 impl Screen for Start {
     fn update(&mut self, ctx: &mut Ctx) -> Nav {
-        if self.read_at != Some(ctx.status.finished) {
+        if self.read_at != Some(Self::stamp(ctx)) {
             self.read_current(ctx);
         }
         let tiles = self.tiles(ctx);
@@ -132,6 +156,8 @@ impl Screen for Start {
         } else if i.pressed(Button::A) {
             match &tiles[self.row.focus] {
                 Tile::Continue(unit) => return Nav::Push(Box::new(UnitPage::new(ctx, unit))),
+                Tile::Review(_) => return Nav::Push(Box::new(Review::global(ctx))),
+                Tile::Mistakes(_) => return Nav::Push(Box::new(Mistakes::new(ctx))),
                 Tile::Language(path) => {
                     if let Some(screen) = browse::open(ctx, path) {
                         return Nav::Push(screen);
@@ -215,6 +241,8 @@ impl Start {
         let (x, y, w, h) = (PAD, PAD, tile_width(tile), TILE_H);
         let (color, dark) = match tile {
             Tile::Continue(_) => (cv::PURPLE, cv::PURPLE_DARK),
+            Tile::Review(_) => (cv::rgb(0xf59e0b), cv::rgb(0xd97706)),
+            Tile::Mistakes(_) => (cv::CORAL, cv::CORAL_DARK),
             Tile::Language(path) => {
                 let color =
                     tree::find(&ctx.tree, path).and_then(|n| cv::parse(n.info.color.as_deref())).unwrap_or(cv::BLUE);
@@ -256,6 +284,34 @@ impl Start {
                     let learned = fill("learned_of", &[&cur.learned, &cur.words]);
                     c.text_mid(&ctx.text, Face::Bold, &learned, x + 118.0, y + 255.5, 14.0, ink);
                 }
+            }
+            Tile::Review(due) => {
+                let cx = x + w / 2.0;
+                widgets::memory_icon(c, cx, y + 54.0, 46.0, cv::WHITE, color);
+                let title = ctx.text.fit(Face::Title, t("review_today"), 22.0, w - 24.0);
+                c.text_center(&ctx.text, Face::Title, &title, cx, y + 102.0, 22.0, ink);
+                let num = due.to_string();
+                c.text_center(&ctx.text, Face::Title, &num, cx, y + 162.0, 62.0, ink);
+                let sub = fill("n_due", &[due]);
+                let sub = ctx.text.fit(Face::Bold, &sub, 15.0, w - 24.0);
+                c.text_center(&ctx.text, Face::Bold, &sub, cx, y + 204.0, 15.0, alpha(ink, 0.94));
+                widgets::round(ctx, c, x + 18.0, y + 230.0, w - 36.0, 30.0, 15.0, alpha(cv::WHITE, 0.22));
+                let chip = ctx.text.fit(Face::Bold, t("by_boxes"), 13.0, w - 48.0);
+                c.text_center(&ctx.text, Face::Bold, &chip, cx, y + 245.0, 13.0, ink);
+            }
+            Tile::Mistakes(n) => {
+                let cx = x + w / 2.0;
+                widgets::mistake_icon(c, cx, y + 54.0, 44.0, cv::WHITE, color);
+                let title = ctx.text.fit(Face::Title, t("mistakes_book"), 22.0, w - 24.0);
+                c.text_center(&ctx.text, Face::Title, &title, cx, y + 102.0, 22.0, ink);
+                let num = n.to_string();
+                c.text_center(&ctx.text, Face::Title, &num, cx, y + 162.0, 62.0, ink);
+                let sub = fill("n_to_fix", &[n]);
+                let sub = ctx.text.fit(Face::Bold, &sub, 15.0, w - 24.0);
+                c.text_center(&ctx.text, Face::Bold, &sub, cx, y + 204.0, 15.0, alpha(ink, 0.94));
+                widgets::round(ctx, c, x + 18.0, y + 230.0, w - 36.0, 30.0, 15.0, alpha(cv::WHITE, 0.22));
+                let chip = ctx.text.fit(Face::Bold, t("drill_or_print"), 13.0, w - 48.0);
+                c.text_center(&ctx.text, Face::Bold, &chip, cx, y + 245.0, 13.0, ink);
             }
             Tile::Language(path) => {
                 if let Some(node) = tree::find(&ctx.tree, path) {

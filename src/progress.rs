@@ -10,6 +10,7 @@
 //!
 //! Progress is kept by sense ID, so it survives a new edition of a unit.
 
+use crate::memory::{due_sort_key, mistake_sort_key, MemoryState};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
@@ -68,6 +69,8 @@ pub struct Progress {
     seen_file: Option<File>,
     /// Each sense's latest spelling result.
     spelled: HashMap<String, bool>,
+    /// Each sense's replayed 5-box spaced-repetition state.
+    memory: HashMap<String, MemoryState>,
     seen: HashSet<String>,
 }
 
@@ -103,6 +106,7 @@ impl Progress {
         if r.s == SPELL {
             if let Some(right) = r.right() {
                 self.spelled.insert(r.id.clone(), right);
+                self.memory.entry(r.id.clone()).or_default().apply(r);
             }
         }
     }
@@ -119,8 +123,46 @@ impl Progress {
         self.seen.contains(id)
     }
 
-    /// Records a word of a practice round.
-    pub fn record_practice(&mut self, id: &str, lesson: &str, right: bool, now: i64, day: i64) -> io::Result<()> {
+    pub fn memory_state(&self, id: &str) -> Option<MemoryState> {
+        self.memory.get(id).copied()
+    }
+
+    pub fn is_due(&self, id: &str, today: i64) -> bool {
+        self.memory.get(id).is_some_and(|st| st.is_due(today))
+    }
+
+    pub fn is_mistake(&self, id: &str) -> bool {
+        self.memory.get(id).is_some_and(MemoryState::is_mistake)
+    }
+
+    pub fn is_mastered(&self, id: &str, today: i64) -> bool {
+        self.memory.get(id).is_some_and(|st| st.is_mastered(today))
+    }
+
+    /// Sense IDs due for spaced review on `today`, sorted by priority.
+    pub fn due_ids(&self, today: i64) -> Vec<String> {
+        let mut items: Vec<(&String, &MemoryState)> = self.memory.iter().filter(|(_, st)| st.is_due(today)).collect();
+        items.sort_by_key(|(id, st)| due_sort_key(id.as_str(), st));
+        items.into_iter().map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Sense IDs active in the Mistakes Book, sorted by lapses descending + recent lapse.
+    pub fn mistake_ids(&self) -> Vec<String> {
+        let mut items: Vec<(&String, &MemoryState)> = self.memory.iter().filter(|(_, st)| st.is_mistake()).collect();
+        items.sort_by_key(|(id, st)| mistake_sort_key(id.as_str(), st));
+        items.into_iter().map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Appends one spelling record with the given mode (`practice`, `review`, `mistakes`).
+    pub fn record_mode(
+        &mut self,
+        id: &str,
+        lesson: &str,
+        mode: &str,
+        right: bool,
+        now: i64,
+        day: i64,
+    ) -> io::Result<()> {
         let r = Record {
             t: now,
             d: day,
@@ -129,7 +171,7 @@ impl Progress {
             s: SPELL.into(),
             g: Some(if right { "good" } else { "again" }.into()),
             ok: None,
-            m: "practice".into(),
+            m: mode.into(),
         };
         if let Some(f) = self.history.as_mut() {
             writeln!(f, "{}", serde_json::to_string(&r).map_err(io::Error::other)?)?;
@@ -137,6 +179,21 @@ impl Progress {
         }
         self.apply(&r);
         Ok(())
+    }
+
+    /// Records a word of a practice round.
+    pub fn record_practice(&mut self, id: &str, lesson: &str, right: bool, now: i64, day: i64) -> io::Result<()> {
+        self.record_mode(id, lesson, "practice", right, now, day)
+    }
+
+    /// Records a word of a spaced-repetition review round.
+    pub fn record_review(&mut self, id: &str, lesson: &str, right: bool, now: i64, day: i64) -> io::Result<()> {
+        self.record_mode(id, lesson, "review", right, now, day)
+    }
+
+    /// Records a word of a Mistakes Book drill round.
+    pub fn record_mistake(&mut self, id: &str, lesson: &str, right: bool, now: i64, day: i64) -> io::Result<()> {
+        self.record_mode(id, lesson, "mistakes", right, now, day)
     }
 
     /// Notes that a word's card was shown.
@@ -186,6 +243,25 @@ mod tests {
         let history = std::fs::read_to_string(save.join(HISTORY)).unwrap();
         assert_eq!(history.lines().count(), 6, "nothing is dropped");
         assert_eq!(std::fs::read_to_string(save.join(SEEN)).unwrap().lines().count(), 1);
+
+        // Memory replay & review/mistakes modes stay append-only and preserve box states.
+        assert!(p.is_mistake("en.duck"));
+        assert!(p.is_mistake("en.cat"), "recovered on day 2 to box 1, still in mistakes until day 3");
+        assert_eq!(p.memory_state("en.cat").unwrap().box_idx, 1);
+        assert_eq!(p.memory_state("en.duck").unwrap().box_idx, 0);
+        drop(p);
+        let mut p = Progress::open(&save).unwrap();
+        p.record_mistake("en.cat", "pep/u04", true, 20, 3).unwrap();
+        p.record_review("en.duck", "pep/u04", true, 21, 3).unwrap();
+        assert!(!p.is_mistake("en.cat"), "two-day streak clears mistakes");
+        assert!(p.is_mistake("en.duck"), "recovered to box 1 on day 3");
+        assert_eq!(p.due_ids(4), vec!["en.duck".to_string()]);
+        assert_eq!(p.due_ids(5), vec!["en.duck".to_string(), "en.cat".to_string()]);
+        let history = std::fs::read_to_string(save.join(HISTORY)).unwrap();
+        assert_eq!(history.lines().count(), 8);
+        assert!(history.contains("\"m\":\"mistakes\""));
+        assert!(history.contains("\"m\":\"review\""));
+
         std::fs::remove_dir_all(save).unwrap();
     }
 }
