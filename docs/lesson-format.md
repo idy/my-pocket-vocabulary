@@ -45,7 +45,7 @@ every file has been checked against the catalogue.
 | `language` | On a language's folder: the language learned, such as `en` or `zh-Hans` |
 | `id`, `edition`, `pack`, `episodes` | On a book: written by the app from the catalogue |
 
-A folder may hold `cover.jpg`, a 3:4 picture without text, shown on its card.
+A textbook or book can supply `book_cover` with an HTTPS image URL, byte `size`, `sha256`, bibliographic `source` and optional `isbn`. The textbook card shows the representative edition. The book list shows the selected volume's jacket. The app downloads jackets on demand and caches them by digest in the library's `.book-covers/` folder for offline use. Covers retain their printed titles, colours and proportions. Older catalogues can supply a local `cover.jpg` tile.
 
 ## lesson.json
 

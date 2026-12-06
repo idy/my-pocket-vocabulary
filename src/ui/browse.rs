@@ -55,12 +55,12 @@ fn color_of(node: &Node, ctx: &Ctx) -> Color {
 /// has a cover or textbooks below it, else the nearest one above with a
 /// cover (a book shows its textbook).
 fn face_node<'a>(ctx: &'a Ctx, node: &'a Node) -> &'a Node {
-    if node.cover.is_some() || !covers_below(node).is_empty() {
+    if node.info.book_cover.is_some() || node.cover.is_some() || !node.is_book() {
         return node;
     }
     let mut path = node.path.as_str();
     while let Some((up, _)) = path.rsplit_once('/') {
-        if let Some(n) = tree::find(&ctx.tree, up).filter(|n| n.cover.is_some()) {
+        if let Some(n) = tree::find(&ctx.tree, up).filter(|n| n.cover.is_some() || n.info.book_cover.is_some()) {
             return n;
         }
         path = up;
@@ -69,10 +69,17 @@ fn face_node<'a>(ctx: &'a Ctx, node: &'a Node) -> &'a Node {
 }
 
 /// The covers of the textbooks under a node without its own, up to three.
-fn covers_below(node: &Node) -> Vec<std::path::PathBuf> {
+fn covers_below(ctx: &mut Ctx, node: &Node) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     for child in &node.children {
-        if let Some(cover) = child.cover.clone().or_else(|| covers_below(child).into_iter().next()) {
+        ctx.request_cover(child);
+        if let Some(cover) = child.cover.clone().or_else(|| {
+            if child.info.book_cover.is_none() {
+                covers_below(ctx, child).into_iter().next()
+            } else {
+                None
+            }
+        }) {
             out.push(cover);
         }
         if out.len() == 3 {
@@ -87,13 +94,15 @@ fn covers_below(node: &Node) -> Vec<std::path::PathBuf> {
 /// its colour under its title.
 pub fn card(ctx: &mut Ctx, c: &Canvas, node: &Node, (x, y, w, h): (f32, f32, f32, f32)) {
     let shown = face_node(ctx, node).clone();
+    ctx.request_cover(&shown);
     let color = color_of(&shown, ctx);
     let k = w / 200.0;
     let (pw, ph) = (ctx.pixels(w), ctx.pixels(h));
     let stamp = |p: &std::path::Path| {
         std::fs::metadata(p).and_then(|m| m.modified()).map(|t| format!("{t:?}")).unwrap_or_default()
     };
-    let below = if shown.cover.is_none() { covers_below(&shown) } else { Vec::new() };
+    let below =
+        if shown.cover.is_none() && shown.info.book_cover.is_none() { covers_below(ctx, &shown) } else { Vec::new() };
     let key = format!(
         "card:{}:{pw}x{ph}:{:02x}{:02x}{:02x}:{}:{}",
         shown.path,
@@ -107,6 +116,9 @@ pub fn card(ctx: &mut Ctx, c: &Canvas, node: &Node, (x, y, w, h): (f32, f32, f32
     c.texture(&tex, x, y, w, h, cv::WHITE);
     let title = shown.title();
     let shadow = alpha(cv::BLACK, 0.12);
+    if shown.cover.is_some() && shown.info.book_cover.is_some() {
+        return; // The printed title is already part of the jacket.
+    }
     if shown.cover.is_some() {
         // The cover leaves a band 62/400 of its height for the title.
         let band = h * 62.0 / 400.0;
@@ -139,6 +151,9 @@ fn face(
     let to = cv::art(color);
     let from = to.mix(art::WHITE, SHADE.0);
     if let Some(image) = node.cover.as_deref().and_then(|p| wordbook::images::load(p, (pw, ph)).ok()) {
+        if node.info.book_cover.is_some() {
+            return art::book_jacket(&image, pw, ph);
+        }
         return art::cover(&image, pw, ph, radius, to, (from, to, SHADE.1));
     }
     let mut px = art::gradient_box(pw, ph, radius, from, to, SHADE.1);
@@ -440,7 +455,8 @@ impl Screen for BookList {
     fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
         let Some(node) = tree::find(&ctx.tree, &self.path).cloned() else { return };
         crumb_title(ctx, c, &parent_title(ctx, &self.path), &node.title());
-        side(ctx, c, &node, &below(&node));
+        let selected = node.children.get(self.rows.focus).unwrap_or(&node);
+        side(ctx, c, selected, &below(&node));
         let rows: Vec<Row> = (0..node.children.len()).map(Row::Item).collect();
         let at = self.rows.layout(&rows, ctx.dt);
         c.clip(LIST_X - 4.0, TOP, cv::W - LIST_X + 4.0, LIST_BOTTOM - TOP);

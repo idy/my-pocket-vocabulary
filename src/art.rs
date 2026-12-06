@@ -253,6 +253,16 @@ pub fn turned_image(px: &mut Pixels, image: &Pixels, area: Rect, radius: f32, an
     );
 }
 
+/// Fit the entire printed cover in the card. Keep the publisher's colours,
+/// proportions and corner text; any narrow margins are transparent.
+pub fn book_jacket(image: &Pixels, w: u32, h: u32) -> Pixels {
+    let mut dst = blank(w, h);
+    let scale = (w as f32 / image.width as f32).min(h as f32 / image.height as f32);
+    let (dw, dh) = (image.width as f32 * scale, image.height as f32 * scale);
+    image_into(&mut dst, image, ((w as f32 - dw) / 2.0, (h as f32 - dh) / 2.0, dw, dh), 0.0);
+    dst
+}
+
 /// A cover: `image` stretched to `w`×`h` with rounded corners, its plain
 /// background (the pixels close to `key`) shaded along `angle` from `from`
 /// to `to`.
@@ -328,6 +338,16 @@ mod tests {
         let middle = get(&px, px.width / 2, px.height / 2).3;
         assert!(middle > 0.9, "{middle}");
         assert!(get(&px, 0, 0).3 < 0.02);
+    }
+
+    #[test]
+    fn printed_cover_keeps_its_colours_and_aspect_ratio() {
+        let ink = Rgba::hex(0x990000);
+        let image = gradient_box(10, 20, 0.0, ink, ink, 180.0);
+        let jacket = book_jacket(&image, 20, 20);
+        assert_eq!(get(&jacket, 0, 10).3, 0.0);
+        assert_eq!(get(&jacket, 5, 0), ink);
+        assert_eq!(get(&jacket, 14, 19), ink);
     }
 
     #[test]

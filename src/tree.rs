@@ -99,7 +99,10 @@ fn read_children(root: &Path, dir: &Path) -> Vec<Node> {
 fn read_node(root: &Path, dir: &Path) -> Option<Node> {
     let info = catalog::read_dir_info(dir)?;
     let path = dir.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/");
-    let cover = Some(dir.join("cover.jpg")).filter(|p| p.is_file());
+    let cover = match &info.book_cover {
+        Some(art) => art.cached(root).filter(|p| p.is_file()),
+        None => Some(dir.join("cover.jpg")).filter(|p| p.is_file()),
+    };
     let children = if info.is_book() { Vec::new() } else { read_children(root, dir) };
     let node = Node { path, dir: dir.to_path_buf(), info, cover, children };
     (node.is_book() || !node.children.is_empty()).then_some(node)

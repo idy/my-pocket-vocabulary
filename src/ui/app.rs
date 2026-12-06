@@ -116,6 +116,7 @@ pub struct Ctx {
     /// Pictures made in memory (smooth boxes, shadows, card faces), by what
     /// they show and their size in pixels.
     made: HashMap<String, Texture2D>,
+    requested_covers: std::collections::HashSet<String>,
     /// Pixels per logical unit on the screen this frame.
     pub px: f32,
     toast: Option<(String, f64)>,
@@ -155,6 +156,7 @@ impl Ctx {
             power_events: Vec::new(),
             sound: Sound::default(),
             made: HashMap::new(),
+            requested_covers: Default::default(),
             px: scale,
             rng: seed.map_or_else(Rng::from_time, Rng::new),
             toast: None,
@@ -192,8 +194,16 @@ impl Ctx {
         self.text.need(&chars);
     }
 
-    /// Asks for the catalogue again.
+    /// Fetch a visible edition's jacket once per catalogue refresh.
+    pub fn request_cover(&mut self, node: &Node) {
+        let Some(cover) = &node.info.book_cover else { return };
+        if node.cover.is_none() && !self.offline && self.requested_covers.insert(cover.sha256.clone()) {
+            self.downloads.push(Task::Artwork { root: self.root(), cover: cover.clone() });
+        }
+    }
+
     pub fn sync(&mut self) {
+        self.requested_covers.clear();
         let root = self.root();
         let _ = std::fs::create_dir_all(&root);
         self.downloads.push(Task::Sync { url: catalog::catalog_url(), root });
@@ -294,6 +304,10 @@ impl Ctx {
             self.offline = false;
         }
         for (task, failure) in std::mem::take(&mut self.status.failures) {
+            if matches!(task, Task::Artwork { .. }) {
+                eprintln!("wordbook: cover unavailable: {failure:?}");
+                continue;
+            }
             let quiet_sync = matches!(task, Task::Sync { .. });
             if quiet_sync && matches!(failure, Failure::Network(_)) {
                 self.offline = true;

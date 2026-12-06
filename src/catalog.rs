@@ -55,6 +55,9 @@ pub struct Dir {
     pub language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Publisher-hosted front cover, pinned to the edition in the catalogue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub book_cover: Option<BookCover>,
     /// A book's units, in textbook order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub episodes: Vec<Episode>,
@@ -68,6 +71,31 @@ pub struct Dir {
 impl Dir {
     pub fn is_book(&self) -> bool {
         !self.episodes.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BookCover {
+    pub url: String,
+    pub sha256: String,
+    pub size: u64,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isbn: Option<String>,
+}
+
+impl BookCover {
+    /// Cards from different folders may use the same edition's jacket.
+    pub fn cached(&self, root: &Path) -> Option<PathBuf> {
+        let uri = self.url.parse::<ureq::http::Uri>().ok()?;
+        let authority = uri.authority()?;
+        (uri.scheme_str() == Some("https")
+            && !authority.host().is_empty()
+            && !authority.as_str().contains('@')
+            && (1..=4 * 1024 * 1024).contains(&self.size)
+            && self.sha256.len() == 64
+            && self.sha256.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| root.join(".book-covers").join(format!("{}.jpg", self.sha256.to_ascii_lowercase())))
     }
 }
 
@@ -571,6 +599,10 @@ pub fn free_space(_path: &Path) -> Option<u64> {
 /// their folder's path under the library folder.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Task {
+    Artwork {
+        root: PathBuf,
+        cover: BookCover,
+    },
     /// Syncs the catalogue, then queues the units it changed.
     Sync {
         url: String,
@@ -593,7 +625,7 @@ impl Task {
         match self {
             Task::Book { book, .. } => book == book_path,
             Task::Unit { book, dir, .. } => book == book_path && dir == unit,
-            Task::Sync { .. } => false,
+            Task::Sync { .. } | Task::Artwork { .. } => false,
         }
     }
 }
@@ -729,6 +761,7 @@ fn book_info(root: &Path, book: &str) -> Result<(PathBuf, Dir)> {
 fn expected(task: &Task) -> u64 {
     match task {
         Task::Sync { .. } => 0,
+        Task::Artwork { cover, .. } => cover.size,
         Task::Book { root, book } => book_info(root, book)
             .map(|(dir, info)| {
                 let missing = info.episodes.iter().filter(|e| !installed(&dir, e)).count();
@@ -748,6 +781,15 @@ fn expected(task: &Task) -> u64 {
 fn run(task: &Task, progress: &dyn Fn(Step)) -> Result<()> {
     match task {
         Task::Sync { url, root } => sync(url, root, crate::now()).map(|_| ()),
+        Task::Artwork { root, cover } => {
+            let dest = cover.cached(root).ok_or_else(|| broken("invalid book cover reference"))?;
+            let cache = managed_path(root, Path::new(".book-covers"))?;
+            fs::create_dir_all(cache).map_err(broken)?;
+            if file_sha(&dest).is_some_and(|s| s.eq_ignore_ascii_case(&cover.sha256)) {
+                return Ok(());
+            }
+            download(&cover.url, cover.size, &cover.sha256, &dest, &|_| {})
+        }
         Task::Book { root, book } => {
             let (dir, info) = book_info(root, book)?;
             install_book(&dir, &info, progress)
@@ -950,6 +992,26 @@ pub mod tests {
         install_episode(&book, &info.episodes[1], &|_| {}).unwrap();
         assert!(installed(&book, &info.episodes[1]));
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn book_cover_cache_is_scoped_to_the_digest_and_refuses_invalid_references() {
+        let root = Path::new("library");
+        let cover = BookCover {
+            url: "https://publisher.example/front.jpg".into(),
+            sha256: "ab".repeat(32),
+            size: 10,
+            source: "https://publisher.example/book".into(),
+            isbn: None,
+        };
+        let cached = cover.cached(root).unwrap();
+        assert_eq!(cached, root.join(".book-covers").join(format!("{}.jpg", cover.sha256)));
+        let rejected = [
+            BookCover { url: "file:///cover.jpg".into(), ..cover.clone() },
+            BookCover { sha256: "../out".into(), ..cover.clone() },
+            BookCover { size: 4 * 1024 * 1024 + 1, ..cover },
+        ];
+        assert!(rejected.iter().all(|c| c.cached(root).is_none()));
     }
 
     #[test]
