@@ -1,11 +1,10 @@
-//! Listen: each word read a few times, then its example, then the next
-//! word, round and round the unit. The screen shows the picture, the word
-//! large, its meaning and the example, lighting what is being read. A
-//! pauses and plays, left and right change the word, Y hears it again, X
-//! opens the settings: how often each word is read, whether the example is
-//! read, and a timer. Listening locks the screen as My Pocket Library does,
-//! and the timer stops it and puts the handheld to sleep. Nothing here is
-//! scored.
+//! Listen reads a word and its optional example once per round, then moves
+//! to the next word after the chosen number of rounds. The screen shows the
+//! picture, the word, its meaning and the example, lighting what is being
+//! read. A pauses and plays, left and right change the word, Y hears it
+//! again, and X sets the rounds per word, example playback and sleep timer.
+//! Listening continues with the screen locked until the timer expires and
+//! puts the handheld to sleep.
 
 use super::app::{Ctx, Nav, Screen};
 use super::canvas::{self as cv, alpha, Canvas};
@@ -15,20 +14,13 @@ use super::text::Face;
 use super::widgets;
 use wordbook::i18n::{fill, t};
 use wordbook::lesson::Lesson;
+use wordbook::listen::{Phase, Step};
 use wordbook::power::Hold;
 use wordbook::settings::{step_in, REPS, TIMERS};
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Phase {
-    Word,
-    Example,
-}
-
 pub struct Listen {
     lesson: Lesson,
-    i: usize,
-    rep: u32,
-    phase: Phase,
+    step: Step,
     playing: bool,
     /// The current step's recording has started, at this time.
     started: Option<f64>,
@@ -40,17 +32,11 @@ pub struct Listen {
     stopped_by_timer: bool,
 }
 
-const WORD_GAP: f64 = 0.65;
-const EXAMPLE_GAP: f64 = 0.8;
-const NEXT_GAP: f64 = 0.4;
-
 impl Listen {
     pub fn new(ctx: &Ctx, lesson: Lesson) -> Listen {
         Listen {
             lesson,
-            i: 0,
-            rep: 0,
-            phase: Phase::Word,
+            step: Step::first(0),
             playing: true,
             started: None,
             gap_until: ctx.time + 0.3,
@@ -61,12 +47,18 @@ impl Listen {
         }
     }
 
-    fn restart_word(&mut self, ctx: &mut Ctx) {
+    fn restart_word(&mut self, ctx: &mut Ctx, word: usize) {
         ctx.sound.stop();
-        self.rep = 0;
-        self.phase = Phase::Word;
+        self.step = Step::first(word);
         self.started = None;
         self.gap_until = ctx.time + 0.2;
+    }
+
+    fn finish_step(&mut self, ctx: &Ctx) {
+        let words = &self.lesson.words;
+        let has_example_audio = words[self.step.word].example_audio.is_some();
+        self.started = None;
+        self.gap_until = ctx.time + self.step.finish(words.len(), &ctx.settings, has_example_audio);
     }
 
     /// Plays the next step when its turn comes, and moves on when it ends.
@@ -75,10 +67,10 @@ impl Listen {
         if n == 0 || !self.playing {
             return;
         }
-        let word = &self.lesson.words[self.i];
+        let word = &self.lesson.words[self.step.word];
         match self.started {
             None if ctx.time >= self.gap_until => {
-                let path = match self.phase {
+                let path = match self.step.phase {
                     Phase::Word => word.audio.clone(),
                     Phase::Example => word.example_audio.clone(),
                 };
@@ -89,32 +81,14 @@ impl Listen {
                 // A step without a recording, or without a player to play
                 // it, is still shown for a moment.
                 let silent = wordbook::gst::available().is_err()
-                    || match self.phase {
+                    || match self.step.phase {
                         Phase::Word => word.audio.is_none(),
                         Phase::Example => word.example_audio.is_none(),
                     };
                 if ctx.sound.busy() || ctx.time - at < if silent { 1.2 } else { 0.3 } {
                     return;
                 }
-                self.started = None;
-                let has_example = ctx.settings.example && word.example_audio.is_some();
-                match self.phase {
-                    Phase::Word if self.rep + 1 < ctx.settings.reps => {
-                        self.rep += 1;
-                        self.gap_until = ctx.time + WORD_GAP;
-                    }
-                    Phase::Word if has_example => {
-                        self.phase = Phase::Example;
-                        self.gap_until = ctx.time + WORD_GAP;
-                    }
-                    _ => {
-                        let gap = if self.phase == Phase::Example { EXAMPLE_GAP } else { WORD_GAP };
-                        self.i = (self.i + 1) % n;
-                        self.rep = 0;
-                        self.phase = Phase::Word;
-                        self.gap_until = ctx.time + gap + NEXT_GAP;
-                    }
-                }
+                self.finish_step(ctx);
             }
             None => {}
         }
@@ -132,7 +106,13 @@ impl Listen {
             let step = if i.pressed(Button::Left) { -1 } else { 1 };
             match row {
                 0 => ctx.settings.reps = step_in(&REPS, ctx.settings.reps, step),
-                1 => ctx.settings.example = step > 0,
+                1 => {
+                    ctx.settings.example = step > 0;
+                    if self.playing && !ctx.settings.example && self.step.phase == Phase::Example {
+                        ctx.sound.stop();
+                        self.finish_step(ctx);
+                    }
+                }
                 _ => {
                     ctx.settings.timer = step_in(&TIMERS, ctx.settings.timer, step);
                     self.timer_from = ctx.time;
@@ -146,15 +126,17 @@ impl Listen {
 
 impl Screen for Listen {
     fn update(&mut self, ctx: &mut Ctx) -> Nav {
+        if ctx.settings.timer > 0 && self.playing && ctx.time - self.timer_from >= ctx.settings.timer as f64 * 60.0 {
+            self.playing = false;
+            self.stopped_by_timer = true;
+            self.started = None;
+            ctx.sound.stop();
+            ctx.power.sleep_now();
+            return Nav::Stay;
+        }
         if self.lock.update(ctx, self.playing) {
             self.run(ctx);
             return Nav::Stay;
-        }
-        if ctx.settings.timer > 0 && self.playing && ctx.time - self.timer_from > ctx.settings.timer as f64 * 60.0 {
-            self.playing = false;
-            self.stopped_by_timer = true;
-            ctx.sound.stop();
-            ctx.power.sleep_now();
         }
         if let Some(row) = self.sheet {
             let i = &ctx.input;
@@ -176,19 +158,19 @@ impl Screen for Listen {
             if self.playing {
                 self.stopped_by_timer = false;
                 self.timer_from = ctx.time;
-                self.restart_word(ctx);
+                self.restart_word(ctx, self.step.word);
             } else {
                 ctx.sound.stop();
                 self.started = None;
             }
         } else if (i.pressed(Button::Left) || i.pressed(Button::Right)) && n > 0 {
-            self.i = if i.pressed(Button::Left) { (self.i + n - 1) % n } else { (self.i + 1) % n };
-            self.restart_word(ctx);
+            let word = if i.pressed(Button::Left) { (self.step.word + n - 1) % n } else { (self.step.word + 1) % n };
+            self.restart_word(ctx, word);
         } else if i.pressed(Button::Y) && n > 0 {
             if self.playing {
-                self.restart_word(ctx);
+                self.restart_word(ctx, self.step.word);
             } else {
-                ctx.sound.play([self.lesson.words[self.i].audio.clone()]);
+                ctx.sound.play([self.lesson.words[self.step.word].audio.clone()]);
             }
         } else if i.pressed(Button::X) {
             self.sheet = Some(0);
@@ -209,9 +191,9 @@ impl Screen for Listen {
         let unit = ctx.text.fit(Face::Bold, &self.lesson.title, 15.0, 360.0);
         c.text_mid(&ctx.text, Face::Bold, &unit, 34.0 + w, 33.0, 15.0, alpha(cv::WHITE, 0.85));
         if n > 0 {
-            let count = format!("{} / {n}", self.i + 1);
+            let count = format!("{} / {n}", self.step.word + 1);
             c.text_right(&ctx.text, Face::Bold, &count, 616.0, 31.0, 16.0, alpha(cv::WHITE, 0.85));
-            let word = self.lesson.words[self.i].clone();
+            let word = self.lesson.words[self.step.word].clone();
             let chinese = self.lesson.chinese();
             c.fill(246.0, 66.0, 148.0, 148.0, 32.0, alpha(cv::BLACK, 0.13));
             c.fill(246.0, 60.0, 148.0, 148.0, 32.0, cv::WHITE);
@@ -221,7 +203,7 @@ impl Screen for Listen {
                 c.fill(298.0, 108.0, 14.0, 52.0, 5.0, cv::WHITE);
                 c.fill(328.0, 108.0, 14.0, 52.0, 5.0, cv::WHITE);
             }
-            let reading = self.playing && self.phase == Phase::Word;
+            let reading = self.playing && self.step.phase == Phase::Word;
             let base = if chinese { 74.0 } else { 58.0 };
             let size = widgets::fit_size(
                 &ctx.text,
@@ -237,7 +219,7 @@ impl Screen for Listen {
             let reps = ctx.settings.reps;
             let dots = reps as f32 * 20.0 - 8.0;
             for r in 0..reps {
-                let on = reading && r <= self.rep;
+                let on = self.playing && r < self.step.round;
                 c.circle(
                     cv::W / 2.0 - dots / 2.0 + 6.0 + r as f32 * 20.0,
                     326.0,
@@ -246,7 +228,7 @@ impl Screen for Listen {
                 );
             }
             if !word.example.is_empty() {
-                let lit = self.playing && self.phase == Phase::Example;
+                let lit = self.playing && self.step.phase == Phase::Example;
                 let a = if lit { 1.0 } else { 0.55 };
                 widgets::highlighted(
                     ctx,
@@ -289,7 +271,7 @@ fn draw_sheet(ctx: &mut Ctx, c: &Canvas, focus: usize) {
     c.text_mid(&ctx.text, Face::Title, t("listen_settings"), x + 24.0, y + 30.0, 20.0, cv::INK);
     let s = &ctx.settings;
     let values = [
-        fill("reps_n", &[&s.reps]),
+        s.reps.to_string(),
         (if s.example { t("yes_read") } else { t("no_read") }).to_string(),
         if s.timer == 0 { t("timer_off").to_string() } else { fill("timer_n", &[&s.timer]) },
     ];

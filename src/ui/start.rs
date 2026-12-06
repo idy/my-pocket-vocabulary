@@ -4,11 +4,13 @@
 
 use super::app::{Ctx, Nav, Screen};
 use super::browse;
-use super::canvas::{self as cv, alpha, Canvas};
+use super::canvas::{self as cv, alpha, Canvas, Target};
 use super::input::Button;
+use super::shelf::Shelf;
 use super::text::Face;
 use super::unit::UnitPage;
 use super::widgets;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use wordbook::i18n::{fill, t};
 use wordbook::tree::{self, Node};
@@ -31,10 +33,9 @@ struct Current {
 }
 
 pub struct Start {
-    focus: usize,
-    slide: f32,
-    /// How far each tile has come forward, 0 to 1, following the focus.
-    lift: Vec<f32>,
+    row: Shelf,
+    // Only bake visible tiles, including their focus ring, before drawing the main frame.
+    faces: HashMap<usize, (bool, Target)>,
     current: Option<Current>,
     read_at: Option<u64>,
 }
@@ -43,10 +44,12 @@ pub struct Start {
 const ROW_Y: f32 = 228.0;
 const TILE_H: f32 = 280.0;
 const RADIUS: f32 = 28.0;
+const PAD: f32 = 30.0;
+const EDGE: f32 = 8.0;
 
 impl Start {
     pub fn new(_ctx: &Ctx) -> Start {
-        Start { focus: 0, slide: 0.0, lift: Vec::new(), current: None, read_at: None }
+        Start { row: Shelf::new(0), faces: HashMap::new(), current: None, read_at: None }
     }
 
     fn tiles(&self, ctx: &Ctx) -> Vec<Tile> {
@@ -60,6 +63,7 @@ impl Start {
 
     fn read_current(&mut self, ctx: &mut Ctx) {
         self.read_at = Some(ctx.status.finished);
+        self.faces.clear();
         self.current = None;
         let Some(path) = ctx.settings.unit.clone() else { return };
         let Some((book, episode)) = tree::unit(&ctx.tree, &path).map(|(b, e)| (b.clone(), e.clone())) else { return };
@@ -110,14 +114,7 @@ impl Screen for Start {
             self.read_current(ctx);
         }
         let tiles = self.tiles(ctx);
-        self.focus = self.focus.min(tiles.len().saturating_sub(1));
-        self.slide += (self.focus as f32 - self.slide) * (ctx.dt * 14.0).min(1.0);
-        self.lift.resize(tiles.len(), 0.0);
-        let follow = 1.0 - (-ctx.dt * 20.0).exp();
-        for (i, lift) in self.lift.iter_mut().enumerate() {
-            let want = if i == self.focus { 1.0 } else { 0.0 };
-            *lift += (want - *lift) * follow;
-        }
+        self.row.update(tiles.len(), ctx.dt);
         let i = &ctx.input;
         if i.pressed(Button::B) {
             return Nav::Quit;
@@ -128,12 +125,12 @@ impl Screen for Start {
             }
             return Nav::Stay;
         }
-        if i.pressed(Button::Left) && self.focus > 0 {
-            self.focus -= 1;
-        } else if i.pressed(Button::Right) && self.focus + 1 < tiles.len() {
-            self.focus += 1;
+        if i.pressed(Button::Left) {
+            self.row.step(-1, tiles.len());
+        } else if i.pressed(Button::Right) {
+            self.row.step(1, tiles.len());
         } else if i.pressed(Button::A) {
-            match &tiles[self.focus] {
+            match &tiles[self.row.focus] {
                 Tile::Continue(unit) => return Nav::Push(Box::new(UnitPage::new(ctx, unit))),
                 Tile::Language(path) => {
                     if let Some(screen) = browse::open(ctx, path) {
@@ -147,6 +144,30 @@ impl Screen for Start {
 
     fn resume(&mut self, ctx: &mut Ctx) {
         self.read_current(ctx);
+        self.row.resume();
+    }
+
+    fn prepare(&mut self, ctx: &mut Ctx) {
+        let tiles = self.tiles(ctx);
+        self.row.prepare(tiles.len());
+        let mut faces = std::mem::take(&mut self.faces);
+        faces.retain(|index, _| self.row.visible.iter().any(|(i, _)| i == index));
+        let canvas = Canvas::for_target(ctx.px);
+        for &(index, _) in &self.row.visible {
+            let tile = &tiles[index];
+            let size = (ctx.pixels(tile_width(tile) + 2.0 * PAD), ctx.pixels(TILE_H + EDGE + 2.0 * PAD));
+            let focused = index == self.row.focus;
+            if faces.get(&index).is_some_and(|(active, target)| *active == focused && target.size() == size) {
+                continue;
+            }
+            let (active, target) = faces.entry(index).or_insert_with(|| (focused, Target::new(size.0, size.1)));
+            if target.size() != size {
+                *target = Target::new(size.0, size.1);
+            }
+            target.paint(|| self.draw_tile(ctx, &canvas, tile, focused));
+            *active = focused;
+        }
+        self.faces = faces;
     }
 
     fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
@@ -179,41 +200,19 @@ impl Screen for Start {
             return;
         }
 
-        let gap = 20.0;
-        let total: f32 = tiles.iter().map(tile_width).sum::<f32>() + gap * (tiles.len() as f32 - 1.0);
-        // Slide the row so the chosen tile stays in view.
-        let starts: Vec<f32> = tiles
-            .iter()
-            .scan(0.0, |x, t| {
-                let at = *x;
-                *x += tile_width(t) + gap;
-                Some(at)
-            })
-            .collect();
-        let base = (cv::W - total) / 2.0;
-        let k = (self.slide.floor() as usize).min(tiles.len() - 1);
-        let frac = self.slide - k as f32;
-        let centre = |i: usize| starts[i] + tile_width(&tiles[i]) / 2.0;
-        let focus_x = if k + 1 < tiles.len() { centre(k) + (centre(k + 1) - centre(k)) * frac } else { centre(k) };
-        let shift = if total <= 600.0 { base } else { (cv::W / 2.0 - focus_x).clamp(cv::W - 20.0 - total, 20.0) };
-        // The chosen tile last, over its neighbours.
-        let mut order: Vec<usize> = (0..tiles.len()).collect();
-        order.sort_by(|a, b| self.lift.get(*a).unwrap_or(&0.0).total_cmp(self.lift.get(*b).unwrap_or(&0.0)));
-        for i in order {
-            let lift = self.lift.get(i).copied().unwrap_or(0.0);
-            self.draw_tile(ctx, c, &tiles[i], shift + starts[i], lift);
+        for &(i, distance) in &self.row.visible {
+            if let Some((_, target)) = self.faces.get(&i) {
+                let size = (tile_width(&tiles[i]) + 2.0 * PAD, TILE_H + EDGE + 2.0 * PAD);
+                self.row.draw(c, target, distance, (cv::W / 2.0, ROW_Y), size, 1.2);
+            }
         }
         widgets::hints(ctx, c, &[("A", t("enter")), ("←→", t("choose")), ("B", t("quit"))], false);
     }
 }
 
 impl Start {
-    /// One tile at `x`, `lift` of the way from resting (smaller, faded) to
-    /// chosen (larger, raised, ringed).
-    fn draw_tile(&self, ctx: &mut Ctx, c: &Canvas, tile: &Tile, x: f32, lift: f32) {
-        let w = tile_width(tile);
-        let (y, h) = (ROW_Y - TILE_H / 2.0, TILE_H);
-        let c = &c.zoomed(0.95 + 0.07 * lift, x + w / 2.0, ROW_Y, -4.0 * lift);
+    fn draw_tile(&self, ctx: &mut Ctx, c: &Canvas, tile: &Tile, focused: bool) {
+        let (x, y, w, h) = (PAD, PAD, tile_width(tile), TILE_H);
         let (color, dark) = match tile {
             Tile::Continue(_) => (cv::PURPLE, cv::PURPLE_DARK),
             Tile::Language(path) => {
@@ -222,10 +221,10 @@ impl Start {
                 (color, cv::darker(color, 0.2))
             }
         };
-        let depth = 7.0 + 2.0 * lift;
+        let depth = EDGE;
         // The ring goes round the tile and its edge, with a white gap.
-        if lift > 0.01 {
-            widgets::round(ctx, c, x - 9.0, y - 9.0, w + 18.0, h + depth + 18.0, RADIUS + 9.0, cv::faded(color, lift));
+        if focused {
+            widgets::round(ctx, c, x - 9.0, y - 9.0, w + 18.0, h + depth + 18.0, RADIUS + 9.0, color);
             widgets::round(ctx, c, x - 5.0, y - 5.0, w + 10.0, h + depth + 10.0, RADIUS + 5.0, cv::WHITE);
         }
         widgets::round(ctx, c, x, y, w, h + depth, RADIUS, dark);
@@ -267,11 +266,6 @@ impl Start {
                     c.text_center(&ctx.text, Face::Bold, &n, cx, y + 212.0, 15.0, alpha(ink, 0.9));
                 }
             }
-        }
-        // Resting tiles show at 72% over the white page.
-        let veil = 0.28 * (1.0 - lift);
-        if veil > 0.005 {
-            widgets::round(ctx, c, x, y, w, h + depth, RADIUS, alpha(cv::WHITE, veil));
         }
     }
 }

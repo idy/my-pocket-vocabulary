@@ -7,6 +7,7 @@
 use super::app::{Ctx, Nav, Screen};
 use super::canvas::{self as cv, alpha, Canvas, Target};
 use super::input::Button;
+use super::shelf::Shelf;
 use super::start::Start;
 use super::text::Face;
 use super::unit::UnitPage;
@@ -34,12 +35,6 @@ const CARD_X: f32 = 320.0;
 const CARD_Y: f32 = 206.0;
 /// Room around a card in its picture for its shadow.
 const FACE_PAD: f32 = 44.0;
-/// How far away the carousel is seen from, for its perspective.
-const DISTANCE: f32 = 900.0;
-/// A card 0, 1, 2 and 3 places from the front: how far aside it is, its
-/// scale, how far it is turned and how much it shows.
-const PLACES: [(f32, f32, f32, f32); 4] =
-    [(0.0, 1.0, 0.0, 1.0), (150.0, 0.72, 38.0, 0.8), (250.0, 0.72, 38.0, 0.8), (330.0, 0.72, 38.0, 0.0)];
 /// The shading of a card: lighter at the top left.
 const SHADE: (f32, f32) = (0.18, 155.0);
 
@@ -245,88 +240,18 @@ fn below(node: &Node) -> String {
     fill("n_textbooks", &[&node.children.len()])
 }
 
-/// A value pulled toward `target` by a damped spring.
-struct Spring {
-    value: f32,
-    velocity: f32,
-    target: f32,
-    stiffness: f32,
-    damping: f32,
-}
-
-impl Spring {
-    fn new(value: f32, stiffness: f32, damping: f32) -> Spring {
-        Spring { value, velocity: 0.0, target: value, stiffness, damping }
-    }
-
-    fn step(&mut self, dt: f32) {
-        for _ in 0..4 {
-            let h = dt / 4.0;
-            self.velocity += (self.stiffness * (self.target - self.value) - self.damping * self.velocity) * h;
-            self.value += self.velocity * h;
-        }
-        if (self.value - self.target).abs() < 1e-3 && self.velocity.abs() < 1e-2 {
-            self.value = self.target;
-            self.velocity = 0.0;
-        }
-    }
-}
-
-/// Where a card `d` places from the front is drawn: its offset from the
-/// middle, scale, turn in degrees and opacity.
-fn place(d: f32) -> (f32, f32, f32, f32) {
-    let a = d.abs().min(3.0);
-    let i = (a.floor() as usize).min(2);
-    let f = a - i as f32;
-    let (p, q) = (PLACES[i], PLACES[i + 1]);
-    let l = |a: f32, b: f32| a + (b - a) * f;
-    let side = if d < 0.0 { -1.0 } else { 1.0 };
-    (l(p.0, q.0) * side, l(p.1, q.1), -l(p.2, q.2) * side, l(p.3, q.3))
-}
-
-fn ease_out_back(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0) - 1.0;
-    1.0 + 2.4 * t * t * t + 1.4 * t * t
-}
-
 /// The levels above the books as cards in a row that turns in 3D, as My
 /// Pocket Library's shelf: the chosen card faces the front in the middle,
 /// the others stand turned aside, smaller and fainter.
 pub struct Carousel {
     path: String,
-    focus: usize,
-    pos: Spring,
-    swing: Spring,
-    age: f32,
-    /// The cards drawn this frame, far ones first, and how far each is
-    /// from the front; each is painted into its face.
-    shown: Vec<(usize, f32)>,
+    row: Shelf,
     faces: Vec<Target>,
 }
 
 impl Carousel {
     pub fn new(path: &str, focus: Option<usize>) -> Carousel {
-        let f = focus.unwrap_or(0);
-        Carousel {
-            path: path.to_string(),
-            focus: f,
-            pos: Spring::new(f as f32, 260.0, 24.0),
-            swing: Spring::new(0.0, 180.0, 11.0),
-            age: 0.0,
-            shown: Vec::new(),
-            faces: Vec::new(),
-        }
-    }
-
-    fn step(&mut self, by: i64, n: usize) {
-        let to = (self.focus as i64 + by).clamp(0, n as i64 - 1) as usize;
-        if to == self.focus {
-            self.swing.velocity -= by as f32 * 160.0;
-            return;
-        }
-        self.swing.velocity -= by as f32 * 220.0;
-        self.focus = to;
-        self.pos.target = to as f32;
+        Carousel { path: path.to_string(), row: Shelf::new(focus.unwrap_or(0)), faces: Vec::new() }
     }
 }
 
@@ -334,11 +259,7 @@ impl Screen for Carousel {
     fn update(&mut self, ctx: &mut Ctx) -> Nav {
         let Some(node) = tree::find(&ctx.tree, &self.path) else { return Nav::Pop };
         let n = node.children.len();
-        self.focus = self.focus.min(n.saturating_sub(1));
-        self.pos.target = self.focus as f32;
-        self.pos.step(ctx.dt);
-        self.swing.step(ctx.dt);
-        self.age += ctx.dt;
+        self.row.update(n, ctx.dt);
         let i = &ctx.input;
         if i.pressed(Button::B) {
             return Nav::Pop;
@@ -347,27 +268,25 @@ impl Screen for Carousel {
             return Nav::Stay;
         }
         if i.pressed(Button::Left) {
-            self.step(-1, n);
+            self.row.step(-1, n);
         } else if i.pressed(Button::Right) {
-            self.step(1, n);
+            self.row.step(1, n);
         } else if i.pressed(Button::A) {
-            return Nav::Push(screen_for(node.children[self.focus].opened()));
+            return Nav::Push(screen_for(node.children[self.row.focus].opened()));
         }
         Nav::Stay
     }
 
     fn resume(&mut self, _ctx: &mut Ctx) {
-        self.age = 1.0;
+        self.row.resume();
     }
 
     fn prepare(&mut self, ctx: &mut Ctx) {
         let Some(node) = tree::find(&ctx.tree, &self.path).cloned() else { return };
-        let p = self.pos.value;
-        self.shown = (0..node.children.len()).map(|i| (i, i as f32 - p)).filter(|(_, d)| d.abs() < 2.95).collect();
-        self.shown.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+        self.row.prepare(node.children.len());
         let (w, h) = (ctx.pixels(CARD_W + 2.0 * FACE_PAD), ctx.pixels(CARD_H + 2.0 * FACE_PAD));
         let tc = Canvas::for_target(ctx.px);
-        for (k, &(i, _)) in self.shown.iter().enumerate() {
+        for (k, &(i, _)) in self.row.visible.iter().enumerate() {
             if self.faces.get(k).is_none_or(|f| f.size() != (w, h)) {
                 let face = Target::new(w, h);
                 if k < self.faces.len() {
@@ -392,19 +311,14 @@ impl Screen for Carousel {
         if n == 0 {
             return;
         }
-        let count = format!("{} / {}", self.focus + 1, n);
+        let count = format!("{} / {}", self.row.focus + 1, n);
         c.text_right(&ctx.text, Face::Bold, &count, 616.0, 29.0, 16.0, cv::MUTED);
-        let appear = ease_out_back(self.age / 0.4);
-        let fade = 1.0 - (1.0 - (self.age / 0.25).clamp(0.0, 1.0)).powi(3);
-        for (k, &(_, d)) in self.shown.iter().enumerate() {
-            let Some(face) = self.faces.get(k) else { continue };
-            let (dx, scale, turn, a) = place(d);
-            let near = (1.0 - d.abs()).max(0.0);
-            let s = scale * (0.86 + 0.14 * appear);
-            let (w, h) = ((CARD_W + 2.0 * FACE_PAD) * s, (CARD_H + 2.0 * FACE_PAD) * s);
-            c.turned(face, CARD_X + dx, CARD_Y, w, h, turn + self.swing.value * near, a * fade, DISTANCE);
+        for (k, &(_, d)) in self.row.visible.iter().enumerate() {
+            if let Some(face) = self.faces.get(k) {
+                self.row.draw(c, face, d, (CARD_X, CARD_Y), (CARD_W + 2.0 * FACE_PAD, CARD_H + 2.0 * FACE_PAD), 1.0);
+            }
         }
-        let child = &node.children[self.focus];
+        let child = &node.children[self.row.focus];
         let name = ctx.text.fit(Face::Title, &child.title(), 30.0, 600.0);
         c.text_center(&ctx.text, Face::Title, &name, cv::W / 2.0, 373.0, 30.0, cv::INK);
         c.text_center(&ctx.text, Face::Bold, &below(child), cv::W / 2.0, 409.0, 17.0, cv::MUTED);

@@ -14,7 +14,7 @@ My Pocket Vocabulary is a Gizlet app for children learning the words of their te
 
 - **Browse like the textbook.** The start page offers Continue and the languages; below them come series, textbooks, books and units, as the catalogue lays them out. A level with a single choice is skipped. Series and textbooks are covers in a row that turns in 3D; books and units are lists beside the cover.
 - **Download a book or a unit.** A book downloads as one pack, a unit on its own. Every file is checked against the catalogue before it is used, an interrupted download fetches only the units still missing, and a new edition of a book downloads only that book.
-- **Listen** reads each word 1, 2, 3 or 5 times, then its example, round the whole unit. X sets the repeats, the example and a sleep timer. After 8 seconds without a press the screen turns off and the sound goes on; any button lights it again and holding A unlocks it.
+- **Listen** reads the word once and its example once per round. After 3 rounds it moves to the next word, looping through the unit. Press X to choose 1, 2, 3 or 5 rounds, turn examples off or set a sleep timer. Words without a recorded example play on their own. After 8 seconds without a press the screen turns off and the sound goes on. Hold A to unlock.
 - **Learn** shows a card per word, with its picture, meaning, example and translation, and reads the word.
 - **Practise** reads a word and shows its picture and meaning; it is spelt on a 10-key keyboard holding its letters and look-alike decoys (12 keys for words with more than 8 different letters). Chinese is practised character by character. A word spelt right the first time is learned; slips and hints bring a word back a few words later.
 
