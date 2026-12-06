@@ -68,7 +68,7 @@ fn glyph_on(ctx: &Ctx, c: &Canvas, letter: &str, x: f32, cy: f32, on_color: bool
 }
 
 /// The bottom row of button hints, on white or, with `on_color`, over a
-/// coloured screen.
+/// coloured screen. Tightens spacing gracefully if many hints appear.
 pub fn hints(ctx: &Ctx, c: &Canvas, items: &[(&str, &str)], on_color: bool) {
     if on_color {
         c.fill(0.0, HINT_Y, cv::W, 1.0, 0.0, alpha(cv::WHITE, 0.22));
@@ -77,11 +77,30 @@ pub fn hints(ctx: &Ctx, c: &Canvas, items: &[(&str, &str)], on_color: bool) {
         c.fill(0.0, HINT_Y, cv::W, 1.0, 0.0, cv::LINE);
     }
     let label = if on_color { alpha(cv::WHITE, 0.9) } else { cv::MUTED };
+    let measure_row = |size: f32, gap: f32| -> f32 {
+        let mut total = 0.0;
+        for (idx, (letter, text)) in items.iter().enumerate() {
+            let gw = (ctx.text.measure(Face::Bold, letter, 12.0) + 12.0).max(24.0);
+            total += gw + 5.0 + ctx.text.measure(Face::Bold, text, size);
+            if idx + 1 < items.len() {
+                total += gap;
+            }
+        }
+        total
+    };
+    let (mut size, mut gap) = (14.0, 20.0);
+    if measure_row(size, gap) > cv::W - 36.0 {
+        gap = 12.0;
+    }
+    if measure_row(size, gap) > cv::W - 36.0 {
+        size = 13.0;
+        gap = 10.0;
+    }
     let mut x = 18.0;
     let cy = HINT_Y + 22.0;
     for (letter, text) in items {
-        x += glyph_on(ctx, c, letter, x, cy, on_color) + 6.0;
-        x += c.text_mid(&ctx.text, Face::Bold, text, x, cy, 14.0, label) + 20.0;
+        x += glyph_on(ctx, c, letter, x, cy, on_color) + 5.0;
+        x += c.text_mid(&ctx.text, Face::Bold, text, x, cy, size, label) + gap;
     }
 }
 
@@ -219,6 +238,197 @@ pub fn keyboard(c: &Canvas, cx: f32, cy: f32, s: f32, color: Color, bg: Color) {
         }
     }
     c.fill(cx - s * 0.22, cy + s * 0.15, s * 0.44, s * 0.06, s * 0.03, bg);
+}
+
+/// Ascending Leitner memory boxes with a sparkle star, for Memory / Review.
+pub fn memory_icon(c: &Canvas, cx: f32, cy: f32, s: f32, color: Color, bg: Color) {
+    let bw = s * 0.22;
+    let gap = s * 0.06;
+    let x0 = cx - (3.0 * bw + 2.0 * gap) / 2.0;
+    let base_y = cy + s * 0.34;
+    for (k, h_frac) in [0.34f32, 0.50, 0.66].iter().enumerate() {
+        let h = s * h_frac;
+        let x = x0 + k as f32 * (bw + gap);
+        let fill = if k == 2 { color } else { alpha(color, 0.72 + 0.12 * k as f32) };
+        c.fill(x, base_y - h, bw, h, s * 0.05, fill);
+        c.fill(x + bw * 0.22, base_y - h + s * 0.07, bw * 0.56, s * 0.045, s * 0.02, bg);
+    }
+    star(c, cx - s * 0.22, cy - s * 0.22, s * 0.15, color);
+}
+
+/// A flagged notebook card, for the Mistakes Book tile.
+pub fn mistake_icon(c: &Canvas, cx: f32, cy: f32, s: f32, color: Color, bg: Color) {
+    c.fill(cx - s * 0.34, cy - s * 0.38, s * 0.68, s * 0.76, s * 0.1, color);
+    // Exclamation mark inside the card.
+    c.fill(cx - s * 0.055, cy - s * 0.22, s * 0.11, s * 0.28, s * 0.05, bg);
+    c.circle(cx, cy + s * 0.19, s * 0.065, bg);
+}
+
+/// 5-segment Leitner box progress dots centered at `(cx, y)`.
+pub fn box_dots(c: &Canvas, cx: f32, y: f32, box_idx: u8, is_mistake: bool) {
+    let (dw, dh, gap) = (22.0, 7.0, 5.0);
+    let total = 5.0 * dw + 4.0 * gap;
+    let x0 = cx - total / 2.0;
+    for k in 0..5u8 {
+        let color = if k < box_idx {
+            cv::GREEN
+        } else if k == 0 && box_idx == 0 && is_mistake {
+            cv::CORAL
+        } else {
+            cv::LINE
+        };
+        c.fill(x0 + k as f32 * (dw + gap), y, dw, dh, 3.5, color);
+    }
+}
+
+/// Draws an English word with phonics syllable dots, color-coded chunks and
+/// curved magic-e arcs below split digraphs; when `show_phonics` is false,
+/// draws the plain word in ink. Returns the font size used.
+pub fn draw_phonics_word(
+    ctx: &Ctx,
+    c: &Canvas,
+    phonics: &wordbook::phonics::Phonics,
+    (x, cy): (f32, f32),
+    base_size: f32,
+    min_size: f32,
+    max_width: f32,
+    centred: bool,
+    show_phonics: bool,
+) -> f32 {
+    use wordbook::phonics::{Join, Kind};
+
+    if !show_phonics {
+        let plain = phonics.plain();
+        let size = fit_size(&ctx.text, Face::Title, &plain, base_size, min_size, max_width);
+        let draw_x = if centred { x - ctx.text.measure(Face::Title, &plain, size) / 2.0 } else { x };
+        c.text_mid(&ctx.text, Face::Title, &plain, draw_x, cy, size, cv::INK);
+        return size;
+    }
+
+    let measure_total = |size: f32| -> f32 {
+        let mut w = 0.0;
+        let dot_pad = size * 0.06;
+        for (si, syl) in phonics.syllables.iter().enumerate() {
+            if si > 0 {
+                match phonics.joins.get(si - 1).copied().unwrap_or(Join::Dot) {
+                    Join::Dot => w += ctx.text.measure(Face::Title, "·", size) + 2.0 * dot_pad,
+                    Join::Space => w += ctx.text.measure(Face::Title, " ", size),
+                    Join::Hyphen => w += ctx.text.measure(Face::Title, "-", size),
+                }
+            }
+            for ch in syl {
+                w += ctx.text.measure(Face::Title, &ch.text, size);
+            }
+        }
+        w
+    };
+
+    let raw_w = measure_total(base_size);
+    let size =
+        if raw_w <= max_width || raw_w <= 0.0 { base_size } else { (base_size * max_width / raw_w).max(min_size) };
+    let total_w = measure_total(size);
+    let mut cur_x = if centred { x - total_w / 2.0 } else { x };
+    let dot_pad = size * 0.06;
+
+    let mut magic_vowels: Vec<(u8, f32)> = Vec::new();
+    let mut magic_es: Vec<(u8, f32)> = Vec::new();
+
+    for (si, syl) in phonics.syllables.iter().enumerate() {
+        if si > 0 {
+            match phonics.joins.get(si - 1).copied().unwrap_or(Join::Dot) {
+                Join::Dot => {
+                    cur_x += dot_pad;
+                    cur_x += c.text_mid(&ctx.text, Face::Title, "·", cur_x, cy, size, rgb(0x94a3b8));
+                    cur_x += dot_pad;
+                }
+                Join::Space => {
+                    cur_x += ctx.text.measure(Face::Title, " ", size);
+                }
+                Join::Hyphen => {
+                    cur_x += c.text_mid(&ctx.text, Face::Title, "-", cur_x, cy, size, cv::MUTED);
+                }
+            }
+        }
+        for ch in syl {
+            let color = match ch.kind {
+                Kind::Consonant => cv::INK,
+                Kind::Vowel => cv::BLUE_DARK,
+                Kind::VowelTeam | Kind::MagicVowel | Kind::MagicE => rgb(0xe11d48),
+                Kind::Digraph => rgb(0x0d9488),
+                Kind::Punct => cv::MUTED,
+            };
+            let w = c.text_mid(&ctx.text, Face::Title, &ch.text, cur_x, cy, size, color);
+            if let Some(pid) = ch.magic_pair {
+                let mid = cur_x + w / 2.0;
+                match ch.kind {
+                    Kind::MagicVowel => magic_vowels.push((pid, mid)),
+                    Kind::MagicE => magic_es.push((pid, mid)),
+                    _ => {}
+                }
+            }
+            cur_x += w;
+        }
+    }
+
+    // Draw smooth curved arc under each magic-e pair (vowel -> silent e).
+    let arc_y = cy + size * 0.44;
+    let sag = (size * 0.20).clamp(6.0, 10.0);
+    let thick = (size * 0.055).clamp(1.8, 2.6);
+    for (pid, x0) in magic_vowels {
+        if let Some(&(_, x1)) = magic_es.iter().find(|(id, _)| *id == pid) {
+            let xm = (x0 + x1) / 2.0;
+            let yc = arc_y + sag * 2.0;
+            let steps = 8;
+            let mut prev = (x0, arc_y);
+            for k in 1..=steps {
+                let t = k as f32 / steps as f32;
+                let u = 1.0 - t;
+                let px = u * u * x0 + 2.0 * u * t * xm + t * t * x1;
+                let py = u * u * arc_y + 2.0 * u * t * yc + t * t * arc_y;
+                c.line(prev.0, prev.1, px, py, thick, rgb(0xe11d48));
+                prev = (px, py);
+            }
+        }
+    }
+    size
+}
+
+/// Draws up to 3 compact phonics rule chips in a single row.
+pub fn draw_phonics_tags(
+    ctx: &Ctx,
+    c: &Canvas,
+    tags: &[wordbook::phonics::Tag],
+    (x, cy): (f32, f32),
+    max_width: f32,
+    centred: bool,
+) {
+    let font = 12.5;
+    let h = 22.0;
+    let gap = 6.0;
+    let mut labels: Vec<(String, f32)> = Vec::new();
+    let mut total = 0.0;
+    for tag in tags.iter().take(3) {
+        let s = tag.label().to_string();
+        let w = ctx.text.measure(Face::Bold, &s, font) + 16.0;
+        if !labels.is_empty() && total + gap + w > max_width {
+            break;
+        }
+        if !labels.is_empty() {
+            total += gap;
+        }
+        total += w;
+        labels.push((s, w));
+    }
+    if labels.is_empty() {
+        return;
+    }
+    let mut cur_x = if centred { x - total / 2.0 } else { x };
+    for (s, w) in labels {
+        c.fill(cur_x, cy - h / 2.0, w, h, h / 2.0, cv::SURFACE);
+        c.outline(cur_x, cy - h / 2.0, w, h, h / 2.0, 1.0, cv::LINE);
+        c.text_center(&ctx.text, Face::Bold, &s, cur_x + w / 2.0, cy, font, cv::SOFT);
+        cur_x += w + gap;
+    }
 }
 
 /// A cloud with an arrow down, for what is still to download.

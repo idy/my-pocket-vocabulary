@@ -10,15 +10,19 @@ pub mod i18n;
 pub mod images;
 pub mod lesson;
 pub mod listen;
+pub mod memory;
 pub mod natural;
+pub mod phonics;
 pub mod places;
 pub mod power;
 pub mod practice;
+pub mod print;
 pub mod progress;
 pub mod rng;
 pub mod settings;
 pub mod tree;
 pub mod volume;
+pub mod worksheet;
 
 use std::path::PathBuf;
 

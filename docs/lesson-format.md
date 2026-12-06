@@ -80,6 +80,9 @@ A textbook or book can supply `book_cover` with an HTTPS image URL, byte `size`,
 | `entries[].meaning` | Its meaning in the prompt language |
 | `entries[].example` | Optional: `text`, its `translation` and its `audio` |
 | `entries[].audio`, `entries[].image` | Optional file names in the unit's folder. MP3 or Ogg; JPEG or PNG |
+| `entries[].phonics` | Optional object `{"syllables": [...], "tip": "..."}` overriding the automatic English phonics breakdown for irregular words |
+| `entries[].pinyin` | Optional pinyin string shown above Chinese tianzige worksheets (falls back to a blanked meaning hint when absent) |
+| `entries[].dictation` | Optional boolean (defaults to `true`) marking Chinese characters included by default on dictation worksheets; lessons with none fall back to all entries |
 
 Entries with the same `id` as an earlier one are skipped. Practice asks the
 entries whose headword has a letter (or, in Chinese, a Han character) to type.
@@ -88,6 +91,9 @@ entries whose headword has a letter (or, in Chinese, a Han character) to type.
 
 `history.jsonl` in the save folder keeps one record per practised word, by
 its sense ID: `s` is `spell`, `g` is `good` when it was spelt right the first
-time and `again` otherwise. A word is learned when its latest record is
-`good`. `seen.jsonl` lists the sense IDs shown in Learn. Both files are only
-ever appended to.
+time and `again` otherwise, and `m` records the mode (`practice`, `review`, or
+`mistakes`). A word is learned when its latest record is `good`. The app also
+replays `spell` records into a 5-box Leitner spaced-repetition schedule
+(`1 / 2 / 4 / 7 / 15` days) and derives the Mistakes Book (`lapses > 0` and
+`box < 2`, cleared after clean spelling across two separate days). `seen.jsonl`
+lists the sense IDs shown in Learn. Both files are only ever appended to.

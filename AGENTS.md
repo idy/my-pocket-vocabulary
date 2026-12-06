@@ -1,6 +1,6 @@
 # My Pocket Vocabulary
 
-A Gizlet app for children to learn their textbook's words, unit by unit: textbooks from an online catalogue at pocketlibrary.cc, made by idy/lingo, and three modes (Listen, Learn, Practise). Setup, controls and key files are in [README.md](README.md).
+A Gizlet app for children to learn their textbook's words, unit by unit: textbooks from an online catalogue at pocketlibrary.cc, made by idy/lingo, four modes (Listen, Learn with English phonics, Practise, Memory review), a Mistakes Book, and portrait A4 printable worksheets via `gizlet print`. Setup, controls and key files are in [README.md](README.md).
 
 ## Commands
 
@@ -19,8 +19,9 @@ Run from the repository root. `./scripts/dev.sh test` must pass before each comm
 - The app ships no word lists. Textbook content comes from idy/lingo through `https://pocketlibrary.cc/my-pocket-vocabulary/pocket-dir.json`; fix content there, not here.
 - Downloading follows My Pocket Library's `online.rs`: a unit is used only after every file matches the catalogue's SHA-256 and its `.pocket-installed` stamp is written. Syncing never deletes what is downloaded.
 - The levels come from the catalogue: never hard-code series, textbooks or how many levels there are. A level with one choice is skipped.
-- Listen and Learn never write to the history; only Practice does, one record per word's first try.
-- `history.jsonl` and `seen.jsonl` are append-only and never drop a record. Sense IDs from `lesson.json` key the progress.
+- Listen and Learn never write to the history; spelling rounds (Practice, Memory review, and Mistakes drills) append one record per word's first try (`m: "practice" | "review" | "mistakes"`).
+- `history.jsonl` and `seen.jsonl` are append-only and never drop a record. Sense IDs from `lesson.json` key the progress; `src/memory.rs` replays `spell` records into 5 Leitner boxes and the Mistakes Book.
 - The look follows the approved web prototype: a white page, shaded colour blocks with a darker edge, a white gap and a colour ring round the chosen tile, and the 3D carousel of My Pocket Library. Colours live in `src/ui/canvas.rs`; smooth shapes are drawn through `src/art.rs`.
-- Text is drawn with rayui's fonts through `src/ui/text.rs` (Gizlet Sans on Gizlet OS); sizes are em sizes, as in the prototype's CSS. Do not bundle fonts.
+- Text is drawn with rayui's fonts through `src/ui/text.rs` (Gizlet Sans on Gizlet OS); sizes are em sizes, as in the prototype's CSS. Printable PDFs in `src/worksheet.rs` use `ab_glyph` with `$GIZLET_FONT_DIR` → system fonts → Helvetica fallback. Do not bundle fonts.
+- All `gizlet print` CLI calls (`printers`, `submit`, `status`, `cancel`) must run asynchronously on background threads (`src/print.rs`) and handle both string and `{"stopped": "..."}` object statuses.
 - Keep `docs/lesson-format.md` in step with `src/lesson.rs`, `src/tree.rs` and `src/catalog.rs`.

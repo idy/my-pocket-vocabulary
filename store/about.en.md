@@ -1,4 +1,4 @@
-My Pocket Vocabulary helps children learn the words of their textbook, one unit at a time. The start page offers Continue, back to the unit being learned, and the languages to learn: English, and Chinese as its books are finished.
+My Pocket Vocabulary helps children learn the words of their textbook, one unit at a time. The start page offers Continue, spaced review and Mistakes Book tiles whenever words are due or missed, and the languages to learn.
 
 ## Find your textbook
 
@@ -6,12 +6,16 @@ Below the language come the series, the textbook, the book and the unit, laid ou
 
 ## Listen
 
-Each round plays the word once, then its example sentence once. By default you hear three rounds before the next word. The unit repeats when it reaches the end. The screen shows the picture, word, meaning and sentence, lighting what is being read. Press X to choose one, two, three or five rounds, turn examples off or set a sleep timer. Words without a recorded example play on their own. After eight seconds the screen turns off and the reading goes on. Hold A to unlock.
+Each round plays the word once, then its example sentence once. By default you hear three rounds before the next word. The unit repeats when it reaches the end. Press X to choose one, two, three or five rounds, turn examples off or set a sleep timer. After eight seconds the screen turns off and the reading goes on. Hold A to unlock.
 
-## Learn
+## Learn with Phonics
 
-One card per word: its picture, the word read aloud, its meaning, an example and its translation. Turn the cards with left and right; Y reads the word and X the sentence. Nothing is scored.
+One card per word: its picture, the word read aloud, its meaning, an example and its translation. English cards show natural phonics by default — syllable dots, color-coded vowel teams and consonant digraphs, curved magic-e arcs, and compact rule tags. Press A on an English card to toggle between phonics and whole-word view; left and right turn cards, Y reads the word and X reads the sentence.
 
-## Practise
+## Practise, Memory Review and Mistakes Book
 
-Hear a word, see its picture and meaning, and spell it on a small keyboard of ten keys: its letters and a few that look alike. Chinese characters are practised the same way. A wrong key flashes and fills nothing, X shows the next letter, and a word that needed help comes back a few words later. Words spelt right the first time count as learned, and the count stays when a book is updated.
+Hear a word, see its picture and meaning, and spell it on a small keyboard of ten keys. Chinese characters are practised the same way, isolated by language. Spelling history automatically powers a 5-box spaced-repetition schedule (`1 / 2 / 4 / 7 / 15` days) accessible from the Start page and each unit's Memory card, plus a dedicated Mistakes Book where missed words stay until spelt cleanly across two separate days.
+
+## Print Portrait A4 Worksheets
+
+Press Y on any downloaded unit — or inside the Mistakes Book — to preview and print a portrait A4 picture-only dictation or phonics tracing sheet (or Chinese tianzige grid) straight through Gizlet OS's wireless printing (`gizlet print`), or save the PDF into your save folder when offline.

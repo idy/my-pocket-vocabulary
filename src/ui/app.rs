@@ -11,6 +11,7 @@ use wordbook::catalog::{self, Downloads, Failure, Status, Task};
 use wordbook::gst::Player;
 use wordbook::i18n::{fill, t};
 use wordbook::lesson::{self, Lesson};
+use wordbook::memory::SenseIndex;
 use wordbook::power::{Hold, Power, PowerEvent};
 use wordbook::progress::Progress;
 use wordbook::rng::Rng;
@@ -102,6 +103,8 @@ pub struct Ctx {
     pub tf2: Option<PathBuf>,
     /// The textbooks on the card, as the catalogue laid them out.
     pub tree: Vec<Node>,
+    /// Cached sense_id -> word index over currently downloaded units.
+    pub index: SenseIndex,
     pub progress: Progress,
     pub downloads: Downloads,
     /// The downloads as of this frame.
@@ -150,6 +153,7 @@ impl Ctx {
             save,
             tf2: wordbook::places::detect_tf2(),
             tree: Vec::new(),
+            index: SenseIndex::default(),
             downloads: Downloads::start(),
             status: Status::default(),
             power: Power::new(),
@@ -175,9 +179,10 @@ impl Ctx {
         self.settings.root(self.tf2.as_deref(), &self.save).join("lingo")
     }
 
-    /// Reads the textbook tree again.
+    /// Reads the textbook tree again and refreshes the cached downloaded sense index.
     pub fn reload(&mut self) {
         self.tree = tree::load(&self.root());
+        self.index = SenseIndex::build(&self.tree);
         let mut chars = String::new();
         let mut stack: Vec<&Node> = self.tree.iter().collect();
         while let Some(node) = stack.pop() {
@@ -235,6 +240,11 @@ impl Ctx {
                     for s in [&w.word, &w.meaning, &w.example, &w.example_meaning] {
                         chars.push_str(s);
                     }
+                    if let Some(ph) = &w.phonics {
+                        if let Some(tip) = &ph.tip {
+                            chars.push_str(tip);
+                        }
+                    }
                 }
                 self.text.need(&chars);
                 Some(l)
@@ -278,9 +288,9 @@ impl Ctx {
         }
     }
 
-    pub fn record_practice(&mut self, id: &str, lesson: &str, right: bool) {
+    pub fn record_mode(&mut self, id: &str, lesson: &str, mode: &str, right: bool) {
         let (now, day) = (wordbook::now(), wordbook::today());
-        if let Err(e) = self.progress.record_practice(id, lesson, right, now, day) {
+        if let Err(e) = self.progress.record_mode(id, lesson, mode, right, now, day) {
             eprintln!("wordbook: cannot write the history: {e}");
         }
     }

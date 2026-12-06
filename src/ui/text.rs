@@ -38,8 +38,8 @@ const SMALL: f32 = 44.0;
 const LARGE: f32 = 96.0;
 
 /// Non-ASCII symbols used in the UI chrome so atlases do not rebuild mid-frame
-/// on handhelds when opening lists, settings, breadcrumbs or Chinese practice.
-pub const UI_SEED: &str = "0123456789/·…：，。！？×+★›←→↑↓＿";
+/// on handhelds when opening lists, settings, breadcrumbs, phonics or print UI.
+pub const UI_SEED: &str = "0123456789/·…：，。！？×+★›←→↑↓＿●◀▶≥（）✂音节魔法组合控元辅软开闭";
 
 pub struct Text {
     fonts: RefCell<Fonts>,

@@ -11,3 +11,5 @@ On Gizlet OS, rayui draws text in the Runtime's Gizlet Sans (`GIZLET_FONT_DIR`),
 | `store/screenshots/*.png` | Captured from My Pocket Vocabulary with `tools/screenshots.sh`, showing textbooks from the online catalogue | MIT, with the code; the textbook content as published by idy/lingo |
 
 The app ships no word lists. Textbooks, their pictures and recordings are downloaded at run time from `https://pocketlibrary.cc/my-pocket-vocabulary/`, published from [idy/lingo](https://github.com/idy/lingo).
+
+Printable portrait A4 PDFs rasterize non-ASCII labels via `ab_glyph` (MIT / Apache-2.0) using the Runtime's Gizlet Sans (`GIZLET_FONT_DIR`) or host system fonts, falling back to standard PDF Helvetica without bundling font files.

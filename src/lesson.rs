@@ -7,7 +7,16 @@ use std::path::{Component, Path, PathBuf};
 
 pub const FILE: &str = "lesson.json";
 
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Optional manual phonics annotation supplied by `lesson.json` for irregulars.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct PhonicsOverride {
+    #[serde(default)]
+    pub syllables: Vec<String>,
+    #[serde(default)]
+    pub tip: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Word {
     /// The sense's ID: progress is kept under it.
     pub id: String,
@@ -18,6 +27,30 @@ pub struct Word {
     pub audio: Option<PathBuf>,
     pub example_audio: Option<PathBuf>,
     pub image: Option<PathBuf>,
+    /// Optional manual phonics override (computed automatically when absent).
+    pub phonics: Option<PhonicsOverride>,
+    /// Optional pinyin for Chinese worksheets (falls back to meaning hint when absent).
+    pub pinyin: Option<String>,
+    /// Whether this entry is included in default Chinese dictation worksheets (`true` by default).
+    pub dictation: bool,
+}
+
+impl Default for Word {
+    fn default() -> Word {
+        Word {
+            id: String::new(),
+            word: String::new(),
+            meaning: String::new(),
+            example: String::new(),
+            example_meaning: String::new(),
+            audio: None,
+            example_audio: None,
+            image: None,
+            phonics: None,
+            pinyin: None,
+            dictation: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -48,6 +81,10 @@ struct RawExample {
     audio: Option<String>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
 struct RawEntry {
     id: String,
@@ -60,6 +97,12 @@ struct RawEntry {
     audio: Option<String>,
     #[serde(default)]
     image: Option<String>,
+    #[serde(default)]
+    phonics: Option<PhonicsOverride>,
+    #[serde(default)]
+    pinyin: Option<String>,
+    #[serde(default = "default_true")]
+    dictation: bool,
 }
 
 #[derive(Deserialize)]
@@ -104,6 +147,12 @@ pub fn load(dir: &Path) -> Result<Lesson, String> {
             continue;
         }
         let example = e.example.unwrap_or(RawExample { text: String::new(), translation: String::new(), audio: None });
+        let phonics = e.phonics.and_then(|mut p| {
+            p.syllables = p.syllables.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            p.tip = p.tip.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            (!p.syllables.is_empty() || p.tip.is_some()).then_some(p)
+        });
+        let pinyin = e.pinyin.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         words.push(Word {
             id,
             word,
@@ -113,6 +162,9 @@ pub fn load(dir: &Path) -> Result<Lesson, String> {
             audio: asset(dir, e.audio.as_deref()),
             example_audio: asset(dir, example.audio.as_deref()),
             image: asset(dir, e.image.as_deref()),
+            phonics,
+            pinyin,
+            dictation: e.dictation,
         });
     }
     let title = if raw.title.trim().is_empty() { raw.id.clone() } else { raw.title.trim().to_string() };
@@ -172,9 +224,42 @@ pub mod tests {
         );
         assert_eq!(duck.audio, Some(dir.join("duck.mp3")));
         assert_eq!(duck.example_audio, None, "a missing file is left out");
+        assert!(duck.dictation, "dictation defaults to true");
+        assert_eq!(duck.phonics, None);
+        assert_eq!(duck.pinyin, None);
         assert_eq!(lesson.words[1].image, None);
         assert_eq!(asset(&dir, Some("../x/lesson.json")), None);
         assert_eq!(asset(&dir, Some("/etc/hosts")), None);
+
+        // Optional phonics, pinyin and dictation fields on schema_version 1.
+        std::fs::write(
+            dir.join(FILE),
+            r#"{
+              "schema_version": 1,
+              "id": "yw1a/u01",
+              "title": "识字 1",
+              "target_language": "zh-Hans",
+              "prompt_language": "zh-Hans",
+              "entries": [
+                {"id": "zh.日.sun", "headword": "日", "meaning": "太阳", "pinyin": "rì", "dictation": true},
+                {"id": "zh.看.look", "headword": "看", "meaning": "看见", "dictation": false},
+                {"id": "en.volcano", "headword": "volcano", "meaning": "火山", "phonics": {"syllables": ["vol", "ca", "no"], "tip": "开音节 a 读 /eɪ/"}}
+              ]
+            }"#,
+        )
+        .unwrap();
+        let ext = load(&dir).unwrap();
+        assert_eq!(ext.words[0].pinyin.as_deref(), Some("rì"));
+        assert!(ext.words[0].dictation);
+        assert!(!ext.words[1].dictation);
+        assert_eq!(
+            ext.words[2].phonics,
+            Some(PhonicsOverride {
+                syllables: vec!["vol".into(), "ca".into(), "no".into()],
+                tip: Some("开音节 a 读 /eɪ/".into()),
+            })
+        );
+
         std::fs::write(dir.join(FILE), "{").unwrap();
         assert!(load(&dir).is_err());
         std::fs::remove_dir_all(dir).unwrap();
