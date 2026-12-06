@@ -6,7 +6,7 @@ Below the language come the series, the textbook, the book and the unit, laid ou
 
 ## Listen
 
-Each word is read one, two, three or five times, then its example sentence, and the unit goes round and round. The screen shows the picture, the word, its meaning and the sentence, lighting what is being read. X sets how often a word is read, whether the sentence is read and a sleep timer. After eight seconds the screen turns off and the reading goes on; hold A to unlock.
+Each round plays the word once, then its example sentence once. By default you hear three rounds before the next word. The unit repeats when it reaches the end. The screen shows the picture, word, meaning and sentence, lighting what is being read. Press X to choose one, two, three or five rounds, turn examples off or set a sleep timer. Words without a recorded example play on their own. After eight seconds the screen turns off and the reading goes on. Hold A to unlock.
 
 ## Learn
 
