@@ -1,11 +1,12 @@
-//! Practice and shared 10-key spelling session reused by Practice, Memory
-//! Review, and Mistakes Book drills.
+//! Practice and the 10-key spelling session it shares with Review today,
+//! the only two places the app asks for spelling.
 //!
 //! Hear the word, see its picture and meaning, and spell it on a small
 //! keyboard (see wordbook::practice). The D-pad moves on the keys, A presses
 //! one, X lights the next letter, Y reads the word again, B leaves. A wrong
 //! key flashes red and fills nothing. Each word's first try goes to the
-//! history under the active mode (`practice`, `review`, or `mistakes`).
+//! history under the active mode (`practice` or `review`); a word missed at
+//! its first try is due again today, which Practice's result page says.
 
 use super::app::{Ctx, Nav, Screen};
 use super::canvas::{self as cv, alpha, Canvas};
@@ -29,7 +30,7 @@ pub struct SpellItem {
 }
 
 /// Action returned by `SpellSession::update` so wrapper screens (`Practice`,
-/// `Review`, `Mistakes` drill) can handle restart or `L/R` scope changes.
+/// `Review`) can handle restart or `L/R` scope changes.
 pub enum SpellOutcome {
     Stay,
     Pop,
@@ -37,7 +38,7 @@ pub enum SpellOutcome {
     SwitchScope(i32),
 }
 
-/// Reusable 10/12-key spelling interaction engine shared by Practice, Review and Mistakes.
+/// Reusable 10/12-key spelling interaction engine shared by Practice and Review today.
 pub struct SpellSession {
     pub title: String,
     pub scope_pill: Option<String>,
@@ -126,6 +127,11 @@ impl SpellSession {
 
     pub fn is_empty(&self) -> bool {
         self.round.words == 0
+    }
+
+    /// Whether the round is over and its result page is showing.
+    pub fn showing_result(&self) -> bool {
+        self.spelling.is_none() && self.round.over()
     }
 
     pub fn restart(&mut self, ctx: &mut Ctx) {
@@ -440,7 +446,7 @@ impl SpellSession {
         };
         c.text_center(&ctx.text, Face::Title, title, cv::W / 2.0, 192.0, 34.0, cv::INK);
         let right = fill("first_right", &[&self.round.first_right.len(), &self.round.words]);
-        let summary = if self.cleared_mistakes > 0 {
+        let summary = if self.mode == "review" && self.cleared_mistakes > 0 {
             format!("{right} · {}", fill("cleared_count", &[&self.cleared_mistakes]))
         } else {
             right
@@ -460,17 +466,24 @@ impl SpellSession {
                 c.text_center(&ctx.text, Face::Bold, word, x + w / 2.0, 293.0, 16.0, cv::CORAL_DARK);
                 x += w + 8.0;
             }
+            // Words missed at their first try are due again today.
+            if self.mode == "practice" {
+                let added = fill("to_review_today", &[&self.round.slipped.len()]);
+                let added = ctx.text.fit(Face::Bold, &added, 14.5, 600.0);
+                c.text_center(&ctx.text, Face::Bold, &added, cv::W / 2.0, 326.0, 14.5, cv::rgb(0xd97706));
+            }
         }
+        let by = 356.0;
         for (k, label) in [restart_label, back_label].iter().enumerate() {
             let x = cv::W / 2.0 - 179.0 + k as f32 * 188.0;
             let focused = k == self.choice;
             if focused {
-                widgets::block(c, x, 346.0, 170.0, 58.0, 18.0, self.accent, self.accent_dark, 5.0);
+                widgets::block(c, x, by, 170.0, 58.0, 18.0, self.accent, self.accent_dark, 5.0);
             } else {
-                widgets::card(c, x, 346.0, 170.0, 58.0, 18.0, false);
+                widgets::card(c, x, by, 170.0, 58.0, 18.0, false);
             }
             let ink = if focused { cv::WHITE } else { cv::INK };
-            c.text_center(&ctx.text, Face::Title, label, x + 85.0, 375.0, 21.0, ink);
+            c.text_center(&ctx.text, Face::Title, label, x + 85.0, by + 29.0, 21.0, ink);
         }
         if stars == 3 {
             widgets::confetti(c, since);
@@ -537,58 +550,6 @@ impl Practice {
 }
 
 impl Screen for Practice {
-    fn update(&mut self, ctx: &mut Ctx) -> Nav {
-        if self.session.is_empty() {
-            ctx.toast(t("nothing_to_practise"));
-            return Nav::Pop;
-        }
-        match self.session.update(ctx) {
-            SpellOutcome::Stay => Nav::Stay,
-            SpellOutcome::Pop => Nav::Pop,
-            SpellOutcome::Restart => {
-                self.session.restart(ctx);
-                Nav::Stay
-            }
-            SpellOutcome::SwitchScope(_) => Nav::Stay,
-        }
-    }
-
-    fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
-        self.session.draw(ctx, c, t("practise_again"), t("back"));
-    }
-}
-
-/// Mistakes-book drill screen writing `m: "mistakes"`.
-pub struct SpellScreen {
-    session: SpellSession,
-}
-
-impl SpellScreen {
-    pub fn mistakes(
-        ctx: &mut Ctx,
-        scope_label: String,
-        chinese: bool,
-        items: Vec<SpellItem>,
-        pool: Vec<char>,
-    ) -> SpellScreen {
-        let session = SpellSession::new(
-            ctx,
-            t("fix_mistakes").to_string(),
-            Some(scope_label),
-            "mistakes",
-            cv::CORAL,
-            cv::CORAL_DARK,
-            true,
-            false,
-            items,
-            chinese,
-            pool,
-        );
-        SpellScreen { session }
-    }
-}
-
-impl Screen for SpellScreen {
     fn update(&mut self, ctx: &mut Ctx) -> Nav {
         if self.session.is_empty() {
             ctx.toast(t("nothing_to_practise"));

@@ -1,8 +1,9 @@
 //! Browsing the textbooks: the levels above books as a carousel of cards,
 //! a textbook's books and a book's units as lists. Opening a level with one
 //! choice skips it. A book's list starts with "Download the whole book";
-//! units not downloaded are dimmed with a cloud and their size, and a
-//! Chinese book's lessons sit under their textbook unit.
+//! units not downloaded are dimmed with a cloud and their size, a unit with
+//! spelled words shows a small bar of its words' levels, and a Chinese
+//! book's lessons sit under their textbook unit.
 
 use super::app::{Ctx, Nav, Screen};
 use super::canvas::{self as cv, alpha, Canvas, Target};
@@ -15,6 +16,7 @@ use super::widgets;
 use raylib_sys::Color;
 use std::collections::HashMap;
 use wordbook::i18n::{fill, size, t};
+use wordbook::memory::LevelCounts;
 use wordbook::tree::{self, here, unit_name, Here, Node};
 
 const TOP: f32 = 58.0;
@@ -660,12 +662,11 @@ impl Screen for UnitList {
                     c.text_right(&ctx.text, Face::Bold, t("updating"), right, cy, 15.0, cv::MUTED);
                 }
                 (_, None) => {
-                    let ids = self.senses.get(&episode.dir).cloned().unwrap_or_default();
-                    let learned = ids.iter().filter(|id| ctx.progress.learned(id)).count();
-                    if learned > 0 {
-                        let s = format!("{learned} / {}", ids.len());
-                        let x = c.text_right(&ctx.text, Face::Bold, &s, right, cy, 15.0, cv::SOFT);
-                        widgets::star(c, x - 12.0, cy, 9.0, cv::YELLOW);
+                    let ids = self.senses.get(&episode.dir).map(Vec::as_slice).unwrap_or_default();
+                    let spelled = ids.iter().any(|id| ctx.progress.memory_state(id).is_some());
+                    if spelled {
+                        let counts = LevelCounts::of(&ctx.progress, ids.iter().map(String::as_str));
+                        widgets::level_bar(c, (right - 84.0, cy - 4.5, 84.0, 9.0), &counts, None);
                     } else {
                         c.text_right(&ctx.text, Face::Bold, &fill(noun, &[&episode.words]), right, cy, 15.0, cv::MUTED);
                     }

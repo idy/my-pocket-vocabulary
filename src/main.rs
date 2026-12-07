@@ -30,9 +30,19 @@ fn main() {
         // from being created; shapes there are smoothed by `art.rs` instead.
         flags |= ffi::ConfigFlags::FLAG_WINDOW_RESIZABLE as u32 | ffi::ConfigFlags::FLAG_MSAA_4X_HINT as u32;
     }
-    // A scripted run, for screenshots, opens without taking the keyboard.
+    // A scripted run, for screenshots and checks, draws in a hidden window
+    // and never becomes the frontmost app, so it does not interrupt whoever
+    // is using the computer.
     if std::env::var_os("WORDBOOK_SCRIPT").is_some() {
-        flags |= ffi::ConfigFlags::FLAG_WINDOW_UNFOCUSED as u32;
+        flags |= ffi::ConfigFlags::FLAG_WINDOW_UNFOCUSED as u32 | ffi::ConfigFlags::FLAG_WINDOW_HIDDEN as u32;
+        #[cfg(target_os = "macos")]
+        unsafe {
+            extern "C" {
+                fn glfwInitHint(hint: std::ffi::c_int, value: std::ffi::c_int);
+            }
+            // GLFW_COCOA_MENUBAR off: GLFW leaves the activation policy alone.
+            glfwInitHint(0x0005_1002, 0);
+        }
     }
     unsafe {
         ffi::SetTraceLogLevel(ffi::TraceLogLevel::LOG_WARNING as i32);

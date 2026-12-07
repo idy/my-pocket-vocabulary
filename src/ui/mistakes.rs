@@ -1,31 +1,29 @@
-//! Dedicated Mistakes Book screen: lists words that have lapsed and have not
-//! yet been spelled cleanly across two separate days (`box < 2`), strictly
-//! isolated by language via `L/R` scopes.
+//! The Mistakes Book: a book to look at, learn again from and print, not a
+//! place to spell. It lists the words at the mistake level (missed on a day
+//! after their first, and not yet spelled right on two days: `lapses > 0 &&
+//! box < 2`), strictly isolated by language via `L/R` scopes. Mistakes are
+//! cleared by spelling them in Review today.
 //!
 //! Controls:
 //! - `↑/↓`: browse mistake list (sorted by lapses desc, most recent first)
 //! - `L/R`: switch single-language scope (all books / per book / other language)
-//! - `A`: drill and clear mistakes (`m: "mistakes"`)
-//! - `X`: browse mistakes as natural phonics cards (reusing `Learn`)
-//! - `Y`: open the Mistakes Print Worksheet modal (wired in Step 5)
+//! - `A`: go through the scope's mistakes as phonics or character cards (`Learn`)
+//! - `Y`: open the Mistakes Print Worksheet modal
 //! - `B`: back
 
 use super::app::{Ctx, Nav, Screen};
 use super::canvas::{self as cv, Canvas};
 use super::input::Button;
 use super::learn::Learn;
-use super::practice::{SpellItem, SpellScreen};
 use super::print::PrintDialog;
 use super::text::Face;
 use super::widgets;
 use wordbook::i18n::{fill, t};
 use wordbook::memory::{FilterScope, IndexedWord, MemoryState, SenseIndex};
 use wordbook::phonics;
-use wordbook::practice::practisable;
 use wordbook::worksheet::WorksheetItem;
 
 const VISIBLE_ROWS: usize = 6;
-const MAX_DRILL: usize = 12;
 
 pub struct Mistakes {
     scopes: Vec<FilterScope>,
@@ -100,19 +98,6 @@ impl Mistakes {
     fn current_scope(&self) -> Option<&FilterScope> {
         self.scopes.get(self.scope_idx)
     }
-
-    fn drill_items(&self, chinese: bool) -> Vec<SpellItem> {
-        self.entries
-            .iter()
-            .filter(|(it, _)| practisable(&it.word.word, chinese))
-            .take(MAX_DRILL)
-            .map(|(it, _)| SpellItem {
-                word: it.word.clone(),
-                lesson_id: it.lesson_id.clone(),
-                unit_caption: Some(it.unit_caption()),
-            })
-            .collect()
-    }
 }
 
 impl Screen for Mistakes {
@@ -146,19 +131,8 @@ impl Screen for Mistakes {
             self.refresh(ctx, false);
         } else if i.pressed(Button::A) {
             let Some(scope) = self.current_scope().cloned() else { return Nav::Stay };
-            let items = self.drill_items(scope.chinese);
-            if items.is_empty() {
-                ctx.toast(t("nothing_to_practise"));
-                return Nav::Stay;
-            }
-            let pool = if scope.chinese { ctx.index.han_pool(scope.book_path.as_deref()).to_vec() } else { Vec::new() };
-            return Nav::Push(Box::new(SpellScreen::mistakes(ctx, scope.label(), scope.chinese, items, pool)));
-        } else if i.pressed(Button::X) {
-            let Some(scope) = self.current_scope().cloned() else { return Nav::Stay };
             let words: Vec<_> = self.entries.iter().map(|(it, _)| it.word.clone()).collect();
-            let items = self.drill_items(scope.chinese);
-            let pool = if scope.chinese { ctx.index.han_pool(scope.book_path.as_deref()).to_vec() } else { Vec::new() };
-            return Nav::Push(Box::new(Learn::for_mistakes(ctx, scope.label(), scope.chinese, words, items, pool)));
+            return Nav::Push(Box::new(Learn::for_mistakes(ctx, scope.label(), scope.chinese, words)));
         } else if i.pressed(Button::Y) {
             let Some(scope) = self.current_scope().cloned() else { return Nav::Stay };
             let items: Vec<WorksheetItem> = self
@@ -197,7 +171,7 @@ impl Screen for Mistakes {
             c.circle(cv::W / 2.0, 190.0, 48.0, cv::GREEN);
             widgets::check(c, cv::W / 2.0, 190.0, 52.0, cv::WHITE);
             c.text_center(&ctx.text, Face::Title, t("no_mistakes"), cv::W / 2.0, 282.0, 24.0, cv::INK);
-            widgets::hints(ctx, c, &[("B", t("back"))], false);
+            widgets::hints_off(ctx, c, &[("Y", t("print_mistakes")), ("B", t("back"))], &["Y"]);
             return;
         }
 
@@ -251,41 +225,38 @@ impl Screen for Mistakes {
         let dcx = dx + dw / 2.0;
         widgets::card(c, dx, dy, dw, dh, 22.0, false);
         if let Some((cur, st)) = self.entries.get(self.focus).cloned() {
-            widgets::picture(ctx, c, cur.word.image.as_deref(), dcx - 64.0, dy + 16.0, 128.0, 128.0, 18.0);
+            widgets::picture(ctx, c, cur.word.image.as_deref(), dcx - 64.0, dy + 14.0, 128.0, 128.0, 18.0);
             if cur.chinese {
                 let sz = widgets::fit_size(&ctx.text, Face::Title, &cur.word.word, 48.0, 22.0, dw - 28.0);
-                c.text_center(&ctx.text, Face::Title, &cur.word.word, dcx, dy + 176.0, sz, cv::INK);
+                c.text_center(&ctx.text, Face::Title, &cur.word.word, dcx, dy + 174.0, sz, cv::INK);
                 let meaning = ctx.text.fit(Face::Bold, &cur.word.meaning, 17.0, dw - 28.0);
-                c.text_center(&ctx.text, Face::Bold, &meaning, dcx, dy + 224.0, 17.0, cv::SOFT);
+                c.text_center(&ctx.text, Face::Bold, &meaning, dcx, dy + 222.0, 17.0, cv::SOFT);
             } else {
                 let ph = phonics::analyze(&cur.word.word, cur.word.phonics.as_ref());
-                widgets::draw_phonics_word(ctx, c, &ph, (dcx, dy + 174.0), 32.0, 18.0, dw - 26.0, true, true);
-                widgets::draw_phonics_tags(ctx, c, &ph.tags, (dcx, dy + 216.0), dw - 24.0, true);
+                widgets::draw_phonics_word(ctx, c, &ph, (dcx, dy + 170.0), 32.0, 18.0, dw - 26.0, true, true);
+                widgets::draw_phonics_tags(ctx, c, &ph.tags, (dcx, dy + 210.0), dw - 24.0, true);
                 let meaning = ctx.text.fit(Face::Bold, &cur.word.meaning, 18.0, dw - 28.0);
-                c.text_center(&ctx.text, Face::Bold, &meaning, dcx, dy + 248.0, 18.0, cv::SOFT);
+                c.text_center(&ctx.text, Face::Bold, &meaning, dcx, dy + 242.0, 18.0, cv::SOFT);
             }
             let unit_line = ctx.text.fit(Face::Bold, &cur.unit_caption(), 12.5, dw - 24.0);
-            c.text_center(&ctx.text, Face::Bold, &unit_line, dcx, dy + 286.0, 12.5, cv::MUTED);
-            let days = st.days_to_clear_mistake();
-            let clear_msg = if days <= 1 { t("one_day_to_clear").to_string() } else { fill("days_to_clear", &[&days]) };
-            let clear_msg = ctx.text.fit(Face::Bold, &clear_msg, 12.5, dw - 24.0);
-            c.text_center(&ctx.text, Face::Bold, &clear_msg, dcx, dy + 308.0, 12.5, cv::CORAL_DARK);
-            widgets::box_dots(c, dcx, dy + 332.0, st.box_idx, st.is_mistake());
+            c.text_center(&ctx.text, Face::Bold, &unit_line, dcx, dy + 272.0, 12.5, cv::MUTED);
+            let clear_msg = if st.days_to_clear_mistake() <= 1 { t("clear_one") } else { t("clear_two") };
+            let clear_msg = ctx.text.fit(Face::Bold, clear_msg, 12.5, dw - 24.0);
+            c.text_center(&ctx.text, Face::Bold, &clear_msg, dcx, dy + 296.0, 12.5, cv::CORAL_DARK);
+            // Mistakes are spelled in Review today, not here.
+            let (wx, wy, ww, wh) = (dx + 14.0, dy + 318.0, dw - 28.0, 28.0);
+            c.fill(wx, wy, ww, wh, 12.0, cv::rgb(0xfff3d6));
+            let where_ = ctx.text.fit(Face::Bold, t("spell_in_review"), 12.0, ww - 12.0);
+            c.text_center(&ctx.text, Face::Bold, &where_, dcx, wy + wh / 2.0, 12.0, cv::rgb(0x92400e));
         }
 
         let chinese = self.current_scope().is_some_and(|s| s.chinese);
-        let x_lbl = if chinese { t("word_cards") } else { t("phonics_cards") };
-        widgets::hints(
-            ctx,
-            c,
-            &[
-                ("A", t("fix_mistakes")),
-                ("X", x_lbl),
-                ("Y", t("print_mistakes")),
-                ("↑↓", t("browse")),
-                ("B", t("back")),
-            ],
-            false,
-        );
+        let a_lbl = if chinese { t("word_cards") } else { t("phonics_cards") };
+        let mut hints = vec![("A", a_lbl), ("Y", t("print_mistakes")), ("↑↓", t("browse"))];
+        if self.scopes.len() > 1 {
+            hints.push(("L/R", t("scope")));
+        }
+        hints.push(("B", t("back")));
+        widgets::hints(ctx, c, &hints, false);
     }
 }

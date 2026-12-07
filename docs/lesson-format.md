@@ -89,11 +89,15 @@ entries whose headword has a letter (or, in Chinese, a Han character) to type.
 
 ## Progress
 
-`history.jsonl` in the save folder keeps one record per practised word, by
-its sense ID: `s` is `spell`, `g` is `good` when it was spelt right the first
-time and `again` otherwise, and `m` records the mode (`practice`, `review`, or
-`mistakes`). A word is learned when its latest record is `good`. The app also
+`history.jsonl` in the save folder keeps one record per spelled word and
+round, by its sense ID: `s` is `spell`, `g` is `good` when it was spelt right
+the first time and `again` otherwise, and `m` records the mode (`practice` or
+`review`; 0.3 also wrote `mistakes`, which replays the same way). The app
 replays `spell` records into a 5-box Leitner spaced-repetition schedule
-(`1 / 2 / 4 / 7 / 15` days) and derives the Mistakes Book (`lapses > 0` and
-`box < 2`, cleared after clean spelling across two separate days). `seen.jsonl`
-lists the sense IDs shown in Learn. Both files are only ever appended to.
+(`1 / 2 / 4 / 7 / 15` days, at most one box a day). A miss sends a word back
+to box 0, due the same day; a miss on the day the word was first spelled does
+not count as a lapse. Each word has one level: mastered (box 4 or 5), mistake
+(`lapses > 0` and `box < 2`, cleared after clean spelling on two separate
+days), new (box 0 otherwise, including never spelled) or learning (the rest).
+`seen.jsonl` lists the sense IDs shown in Learn. Both files are only ever
+appended to.

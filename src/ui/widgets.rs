@@ -10,9 +10,87 @@ use super::text::{Face, Text};
 use raylib_sys::Color;
 use wordbook::art;
 use wordbook::i18n::t;
+use wordbook::memory::{Level, LevelCounts};
 
 /// The top of the hint row, 44 high.
 pub const HINT_Y: f32 = 436.0;
+
+/// The colours of the four word levels.
+pub const LV_NEW: Color = rgb(0xbdb8cf);
+pub const LV_LEARNING: Color = rgb(0xf59e0b);
+pub const LV_MISTAKE: Color = cv::CORAL;
+pub const LV_MASTERED: Color = cv::GREEN;
+
+pub fn level_color(level: Level) -> Color {
+    match level {
+        Level::New => LV_NEW,
+        Level::Learning => LV_LEARNING,
+        Level::Mistake => LV_MISTAKE,
+        Level::Mastered => LV_MASTERED,
+    }
+}
+
+/// The text naming a level.
+pub fn level_name(level: Level) -> &'static str {
+    match level {
+        Level::New => t("lv_new"),
+        Level::Learning => t("lv_learning"),
+        Level::Mistake => t("lv_mistake"),
+        Level::Mastered => t("lv_mastered"),
+    }
+}
+
+/// A bar split into the four levels, mastered first and new last, each part
+/// as long as its share, with a 2-pixel gap between parts. On white the new
+/// part is grey; over a tile of colour `on`, it and the gaps are that colour
+/// lightened with white.
+pub fn level_bar(c: &Canvas, (x, y, w, h): (f32, f32, f32, f32), counts: &LevelCounts, on: Option<Color>) {
+    let total = counts.total();
+    let r = h / 2.0;
+    if let Some(bg) = on {
+        c.fill(x, y, w, h, r, cv::lighter(bg, 0.3));
+    }
+    if total == 0 {
+        if on.is_none() {
+            c.fill(x, y, w, h, r, LV_NEW);
+        }
+        return;
+    }
+    let parts: Vec<(Color, usize)> = Level::SHOWN
+        .iter()
+        .map(|l| {
+            let color = match on {
+                Some(bg) if *l == Level::New => cv::lighter(bg, 0.55),
+                _ => level_color(*l),
+            };
+            (color, counts.get(*l))
+        })
+        .filter(|(_, n)| *n > 0)
+        .collect();
+    let gap = 2.0;
+    let room = w - gap * (parts.len() as f32 - 1.0);
+    // Every part at least `least` long; the rest shared by count.
+    let least = (h * 0.6).min(room / parts.len() as f32);
+    let spare = room - least * parts.len() as f32;
+    let mut at = x;
+    for (k, (color, n)) in parts.iter().enumerate() {
+        let len = least + spare * *n as f32 / total as f32;
+        let (first, last) = (k == 0, k + 1 == parts.len());
+        c.fill(at, y, len, h, if first || last { r.min(len / 2.0) } else { 0.0 }, *color);
+        // Square off the inner ends of the first and last parts.
+        if first && !last {
+            c.fill(at + len / 2.0, y, len / 2.0, h, 0.0, *color);
+        } else if last && !first {
+            c.fill(at, y, len / 2.0, h, 0.0, *color);
+        }
+        at += len + gap;
+    }
+}
+
+/// A ring `width` wide in the level's colour round a picture's box.
+pub fn level_ring(ctx: &mut Ctx, c: &Canvas, (x, y, w, h): (f32, f32, f32, f32), r: f32, width: f32, level: Level) {
+    round(ctx, c, x - width, y - width, w + 2.0 * width, h + 2.0 * width, r + width, level_color(level));
+}
 
 /// Grows past 1 and settles, for things popping in.
 pub fn pop(t: f32) -> f32 {
@@ -52,7 +130,12 @@ pub fn glyph(ctx: &Ctx, c: &Canvas, letter: &str, x: f32, cy: f32) -> f32 {
 }
 
 fn glyph_on(ctx: &Ctx, c: &Canvas, letter: &str, x: f32, cy: f32, on_color: bool) -> f32 {
+    glyph_drawn(ctx, c, letter, x, cy, on_color, false)
+}
+
+fn glyph_drawn(ctx: &Ctx, c: &Canvas, letter: &str, x: f32, cy: f32, on_color: bool, off: bool) -> f32 {
     let (bg, ink, round) = match letter {
+        _ if off => (cv::LINE, cv::WHITE, if letter.chars().count() == 1 { 12.0 } else { 8.0 }),
         "A" => (cv::GREEN, cv::WHITE, 12.0),
         "B" => (cv::CORAL, cv::WHITE, 12.0),
         "X" => (cv::BLUE, cv::WHITE, 12.0),
@@ -70,6 +153,16 @@ fn glyph_on(ctx: &Ctx, c: &Canvas, letter: &str, x: f32, cy: f32, on_color: bool
 /// The bottom row of button hints, on white or, with `on_color`, over a
 /// coloured screen. Tightens spacing gracefully if many hints appear.
 pub fn hints(ctx: &Ctx, c: &Canvas, items: &[(&str, &str)], on_color: bool) {
+    hints_with_off(ctx, c, items, on_color, &[]);
+}
+
+/// The hint row on white with the buttons in `off` greyed out, for what
+/// cannot be done now.
+pub fn hints_off(ctx: &Ctx, c: &Canvas, items: &[(&str, &str)], off: &[&str]) {
+    hints_with_off(ctx, c, items, false, off);
+}
+
+fn hints_with_off(ctx: &Ctx, c: &Canvas, items: &[(&str, &str)], on_color: bool, off: &[&str]) {
     if on_color {
         c.fill(0.0, HINT_Y, cv::W, 1.0, 0.0, alpha(cv::WHITE, 0.22));
     } else {
@@ -99,8 +192,10 @@ pub fn hints(ctx: &Ctx, c: &Canvas, items: &[(&str, &str)], on_color: bool) {
     let mut x = 18.0;
     let cy = HINT_Y + 22.0;
     for (letter, text) in items {
-        x += glyph_on(ctx, c, letter, x, cy, on_color) + 5.0;
-        x += c.text_mid(&ctx.text, Face::Bold, text, x, cy, size, label) + gap;
+        let dim = off.contains(letter);
+        x += glyph_drawn(ctx, c, letter, x, cy, on_color, dim) + 5.0;
+        let ink = if dim { alpha(label, 0.45) } else { label };
+        x += c.text_mid(&ctx.text, Face::Bold, text, x, cy, size, ink) + gap;
     }
 }
 

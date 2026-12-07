@@ -1,4 +1,4 @@
-My Pocket Vocabulary helps children learn the words of their textbook, one unit at a time. The start page offers Continue, spaced review and Mistakes Book tiles whenever words are due or missed, and the languages to learn.
+My Pocket Vocabulary helps children learn the words of their textbook, one unit at a time. The start page puts today first: Review today once a word has been spelled, Continue with the unit being learned, the Mistakes Book once a word has been missed, and the languages to learn.
 
 ## Find your textbook
 
@@ -12,9 +12,9 @@ Each round plays the word once, then its example sentence once. By default you h
 
 One card per word: its picture, the word read aloud, its meaning, an example and its translation. English cards show natural phonics by default — syllable dots, color-coded vowel teams and consonant digraphs, curved magic-e arcs, and compact rule tags. Press A on an English card to toggle between phonics and whole-word view; left and right turn cards, Y reads the word and X reads the sentence.
 
-## Practise, Memory Review and Mistakes Book
+## Practise, Review today and Mistakes Book
 
-Hear a word, see its picture and meaning, and spell it on a small keyboard of ten keys. Chinese characters are practised the same way, isolated by language. Spelling history automatically powers a 5-box spaced-repetition schedule (`1 / 2 / 4 / 7 / 15` days) accessible from the Start page and each unit's Memory card, plus a dedicated Mistakes Book where missed words stay until spelt cleanly across two separate days.
+A unit is learned three ways: Listen, Learn and Practise. In Practise, hear a word, see its picture and meaning, and spell it on a small keyboard of ten keys; Chinese characters are practised the same way. Every spelled word then follows a 5-box spaced-repetition schedule (`1 / 2 / 4 / 7 / 15` days). Each day the start page's Review today tile gathers the words that are due, mistakes first, and turns green with tomorrow's count once they are done. A word missed on the day it is first spelled simply comes back that day; missed on a later day, it goes into the Mistakes Book, which shows it as phonics cards and prints it, until it is spelt right on two separate days. Every word has one level — new, learning, mistake or mastered — shown as coloured rings on the unit page and as bars on the start page and unit lists. English and Chinese never share a keyboard.
 
 ## Print Portrait A4 Worksheets
 

@@ -94,6 +94,15 @@ impl Shelf {
         }
     }
 
+    /// Puts `focus` in front at once, without turning, as when a tile
+    /// appears before the chosen one.
+    pub fn jump(&mut self, focus: usize) {
+        self.focus = focus;
+        self.pos.value = focus as f32;
+        self.pos.target = focus as f32;
+        self.pos.velocity = 0.0;
+    }
+
     pub fn resume(&mut self) {
         self.age = 1.0;
     }
