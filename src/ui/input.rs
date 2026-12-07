@@ -114,11 +114,15 @@ pub struct Controls {
 /// Presses read from `WORDBOOK_SCRIPT`, for screenshots and checks without a
 /// person: button names (`A`, `Up`, `VolUp`…) separated by spaces, each
 /// pressed for 0.1 s or for `*SECONDS`, then 0.5 s apart; `wait:SECONDS`
-/// pauses. The script starts one second after launch.
+/// pauses. The script starts one second after launch. Every step is pressed
+/// once, in order, even when a slow frame (a font atlas being rebuilt, a PDF
+/// being made) passes over its time.
 #[derive(Default)]
 pub struct Script {
     steps: Vec<(f64, f64, Button)>,
     end: f64,
+    /// The steps already pressed.
+    next: usize,
 }
 
 impl Script {
@@ -135,11 +139,18 @@ impl Script {
             steps.push((at, at + hold, b));
             at += hold + 0.5;
         }
-        Script { steps, end: at }
+        Script { steps, end: at, next: 0 }
     }
 
     fn down(&self, b: Button, time: f64) -> bool {
         self.steps.iter().any(|&(from, to, s)| s == b && time >= from && time < to)
+    }
+
+    /// The next step not yet pressed, once its time has come: one a frame.
+    fn take(&mut self, time: f64) -> Option<Button> {
+        let &(_, _, b) = self.steps.get(self.next).filter(|(from, ..)| time >= *from)?;
+        self.next += 1;
+        Some(b)
     }
 }
 
@@ -260,9 +271,10 @@ impl Controls {
                     .any(|&b| frame.mapped.down(b));
         }
 
+        let scripted_tap = self.script.take(time);
         for (i, &b) in ALL.iter().enumerate() {
             let mut down = self.script.down(b, time);
-            let mut tap = false;
+            let mut tap = scripted_tap == Some(b);
             if !self.scripted {
                 if let Some(db) = b.device() {
                     down |= frame.mapped.down(db);
@@ -360,6 +372,33 @@ mod tests {
         c.apply(&frame(&config, &["Backspace", "KeyI", "KeyP"], &[]), 0.016, 0.016, [false, false], false);
         assert!(c.pressed(Button::B) && c.pressed(Button::X) && c.pressed(Button::Start));
         assert!(c.any() && c.any_down());
+    }
+
+    #[test]
+    fn scripted_presses_survive_slow_frames_in_order() {
+        let script = Script::parse("A wait:1 Right Right");
+        let mut c = Controls::with_config(InputConfig::default(), script, true);
+        let at = |c: &mut Controls, time: f64| {
+            c.apply(&Frame::default(), 0.016, time, [false, false], false);
+            ALL.iter().copied().filter(|b| c.pressed(*b)).collect::<Vec<_>>()
+        };
+        assert_eq!(at(&mut c, 0.5), vec![]);
+        // One frame passes over A's whole 0.1 s: A is still pressed, once.
+        assert_eq!(at(&mut c, 1.4), vec![Button::A]);
+        assert_eq!(at(&mut c, 1.42), vec![]);
+        // A frame passing over both Rights presses them on two frames.
+        assert_eq!(at(&mut c, 4.0), vec![Button::Right]);
+        assert_eq!(at(&mut c, 4.02), vec![Button::Right]);
+        assert_eq!(at(&mut c, 4.04), vec![]);
+        // On time, a press held over several frames counts once.
+        let mut c = Controls::with_config(InputConfig::default(), Script::parse("B"), true);
+        let at = |c: &mut Controls, time: f64| {
+            c.apply(&Frame::default(), 0.016, time, [false, false], false);
+            c.pressed(Button::B)
+        };
+        assert!(at(&mut c, 1.0));
+        assert!(!at(&mut c, 1.03));
+        assert!(!at(&mut c, 1.06));
     }
 
     #[test]

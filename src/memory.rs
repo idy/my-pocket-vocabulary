@@ -1,5 +1,6 @@
-//! 5-box Leitner spaced-repetition engine, derived Mistakes Book rules, and
-//! a cached sense-ID index over downloaded lessons.
+//! 5-box Leitner spaced-repetition engine, the four word levels and the
+//! Mistakes Book rules derived from it, and a cached sense-ID index over
+//! downloaded lessons.
 //!
 //! All memory state is replayed deterministically from `history.jsonl` (`s == "spell"`),
 //! so earlier saves work seamlessly without migrations.
@@ -15,6 +16,70 @@ use std::path::PathBuf;
 /// Review intervals in local calendar days for boxes 0..=5.
 pub const INTERVALS: [i64; 6] = [0, 1, 2, 4, 7, 15];
 
+/// The one level a word is at; every progress number in the app counts these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Level {
+    /// Never spelled right: not practised, or only missed on the day it was first spelled.
+    New,
+    /// Spelled right and coming back at growing intervals (box 1–3, not a mistake).
+    Learning,
+    /// Missed on a later day and not yet spelled right on two days (`lapses > 0 && box < 2`).
+    Mistake,
+    /// Right after 1, 2 and 4 days: box 4 or 5.
+    Mastered,
+}
+
+impl Level {
+    /// All levels in the order the app shows them: mastered, learning, mistakes, new.
+    pub const SHOWN: [Level; 4] = [Level::Mastered, Level::Learning, Level::Mistake, Level::New];
+}
+
+/// How many words are at each level.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LevelCounts {
+    pub new: usize,
+    pub learning: usize,
+    pub mistake: usize,
+    pub mastered: usize,
+}
+
+impl LevelCounts {
+    /// The levels of `ids` in `progress`.
+    pub fn of<'a>(progress: &Progress, ids: impl IntoIterator<Item = &'a str>) -> LevelCounts {
+        let mut counts = LevelCounts::default();
+        for id in ids {
+            counts.add(progress.level(id));
+        }
+        counts
+    }
+
+    pub fn add(&mut self, level: Level) {
+        *self.get_mut(level) += 1;
+    }
+
+    pub fn get(&self, level: Level) -> usize {
+        match level {
+            Level::New => self.new,
+            Level::Learning => self.learning,
+            Level::Mistake => self.mistake,
+            Level::Mastered => self.mastered,
+        }
+    }
+
+    fn get_mut(&mut self, level: Level) -> &mut usize {
+        match level {
+            Level::New => &mut self.new,
+            Level::Learning => &mut self.learning,
+            Level::Mistake => &mut self.mistake,
+            Level::Mastered => &mut self.mastered,
+        }
+    }
+
+    pub fn total(&self) -> usize {
+        self.new + self.learning + self.mistake + self.mastered
+    }
+}
+
 /// Spaced-repetition state of one sense ID, replayed from spelling history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MemoryState {
@@ -24,7 +89,7 @@ pub struct MemoryState {
     pub last_gain_day: Option<i64>,
     /// Local calendar day when this word is next due for review.
     pub due_day: i64,
-    /// Total number of lapses (`again` / wrong / hinted).
+    /// Total number of lapses (`again` / wrong / hinted) after the word's first day.
     pub lapses: u32,
     /// Most recent local calendar day of a lapse.
     pub last_lapse_day: Option<i64>,
@@ -32,6 +97,9 @@ pub struct MemoryState {
     pub last_seen_day: i64,
     /// Total number of spelling records replayed.
     pub attempts: u32,
+    /// Local calendar day of the word's first spelling record. A miss on this
+    /// day sends the word back to box 0 without counting as a lapse.
+    pub first_day: Option<i64>,
 }
 
 impl MemoryState {
@@ -41,6 +109,7 @@ impl MemoryState {
             return;
         }
         let Some(right) = r.right() else { return };
+        let first_day = *self.first_day.get_or_insert(r.d);
         if right {
             if self.attempts == 0 || self.box_idx == 0 {
                 // First record or recovery from box 0 moves into observation box 1 on the same day.
@@ -56,11 +125,27 @@ impl MemoryState {
         } else {
             self.box_idx = 0;
             self.due_day = r.d;
-            self.lapses = self.lapses.saturating_add(1);
-            self.last_lapse_day = Some(r.d);
+            // A miss on the day a word is first spelled is part of learning it, not a mistake.
+            if r.d != first_day {
+                self.lapses = self.lapses.saturating_add(1);
+                self.last_lapse_day = Some(r.d);
+            }
         }
         self.attempts = self.attempts.saturating_add(1);
         self.last_seen_day = r.d;
+    }
+
+    /// The word's level: mastered from box 4, else a mistake, else new in box 0, else learning.
+    pub fn level(&self) -> Level {
+        if self.is_mastered() {
+            Level::Mastered
+        } else if self.is_mistake() {
+            Level::Mistake
+        } else if self.box_idx == 0 {
+            Level::New
+        } else {
+            Level::Learning
+        }
     }
 
     /// Active in the Mistakes Book: has lapsed before and not yet cleared across 2 days (`box < 2`).
@@ -73,9 +158,9 @@ impl MemoryState {
         self.attempts > 0 && today >= self.due_day
     }
 
-    /// Solidly memorized (`box >= 4` and not yet due).
-    pub fn is_mastered(&self, today: i64) -> bool {
-        self.attempts > 0 && self.box_idx >= 4 && today < self.due_day
+    /// Solidly memorized: in box 4 or 5.
+    pub fn is_mastered(&self) -> bool {
+        self.attempts > 0 && self.box_idx >= 4
     }
 
     /// How many more days of clean spelling are needed to clear the Mistakes Book (0..=2).
@@ -293,6 +378,14 @@ impl SenseIndex {
         progress.mistake_ids().iter().filter(|id| self.by_id.contains_key(id.as_str())).count()
     }
 
+    /// How many downloaded words fall due exactly on `day` (`due_day == day`).
+    pub fn due_on(&self, progress: &Progress, day: i64) -> usize {
+        progress
+            .memory()
+            .filter(|(id, st)| st.attempts > 0 && st.due_day == day && self.by_id.contains_key(id.as_str()))
+            .count()
+    }
+
     /// Builds language-grouped `L/R` filter scopes for a list of entries.
     /// Each scope is strictly single-language so English and Chinese keyboards never mix.
     pub fn scopes_for(&self, entries: &[(&IndexedWord, MemoryState)]) -> Vec<FilterScope> {
@@ -377,15 +470,25 @@ mod tests {
         }
     }
 
+    fn replay(steps: &[(i64, bool)]) -> MemoryState {
+        let mut st = MemoryState::default();
+        for &(d, right) in steps {
+            st.apply(&rec(d, "en.word", right));
+        }
+        st
+    }
+
     #[test]
     fn replays_leitner_boxes_with_same_day_guard_and_box0_recovery() {
         // Case A: First time right -> box 1 (+1d); same-day repeat does not jump box.
         let mut st = MemoryState::default();
+        assert_eq!(st.level(), Level::New);
         st.apply(&rec(10, "en.ruler", true));
-        assert_eq!((st.box_idx, st.due_day, st.lapses), (1, 11, 0));
+        assert_eq!((st.box_idx, st.due_day, st.lapses, st.first_day), (1, 11, 0, Some(10)));
         assert!(!st.is_due(10));
         assert!(st.is_due(11));
         assert!(!st.is_mistake());
+        assert_eq!(st.level(), Level::Learning);
 
         // Same-day repeat must NOT advance box 1 -> box 2.
         st.apply(&rec(10, "en.ruler", true));
@@ -396,23 +499,56 @@ mod tests {
         assert_eq!((st.box_idx, st.due_day), (2, 13));
         st.apply(&rec(13, "en.ruler", true));
         assert_eq!((st.box_idx, st.due_day), (3, 17));
+        assert!(!st.is_mastered());
         st.apply(&rec(17, "en.ruler", true));
         assert_eq!((st.box_idx, st.due_day), (4, 24));
-        assert!(st.is_mastered(20));
-        assert!(!st.is_mastered(24));
+        assert!(st.is_mastered());
+        assert_eq!(st.level(), Level::Mastered);
+        assert!(st.is_due(24), "a mastered word still falls due");
+        assert_eq!(st.level(), Level::Mastered, "and stays mastered while due");
         st.apply(&rec(24, "en.ruler", true));
         assert_eq!((st.box_idx, st.due_day), (5, 39));
         // Capped at box 5.
         st.apply(&rec(40, "en.ruler", true));
         assert_eq!((st.box_idx, st.due_day), (5, 55));
+        assert_eq!(st.first_day, Some(10), "the first day never moves");
     }
 
     #[test]
-    fn handles_mistakes_entry_same_day_recovery_and_two_day_clearance() {
-        // Scenario 1: Right then wrong then right on the SAME day -> recovers to box 1 symmetrically!
-        let mut s1 = MemoryState::default();
-        s1.apply(&rec(10, "en.notebook", true));
-        s1.apply(&rec(10, "en.notebook", false));
+    fn a_miss_on_the_first_day_is_not_a_mistake() {
+        // First-ever attempt is wrong: back to box 0, due today, still new, not in the Mistakes Book.
+        let st = replay(&[(10, false)]);
+        assert_eq!((st.box_idx, st.due_day, st.lapses, st.last_lapse_day), (0, 10, 0, None));
+        assert!(st.is_due(10));
+        assert!(!st.is_mistake());
+        assert_eq!(st.level(), Level::New);
+
+        // Recovered the same day: box 1, due tomorrow, learning.
+        let st = replay(&[(10, false), (10, true)]);
+        assert_eq!((st.box_idx, st.due_day, st.lapses), (1, 11, 0));
+        assert_eq!(st.level(), Level::Learning);
+
+        // Right then wrong on the first day is still no lapse.
+        let st = replay(&[(10, true), (10, false)]);
+        assert_eq!((st.box_idx, st.due_day, st.lapses), (0, 10, 0));
+        assert_eq!(st.level(), Level::New);
+
+        // Missed again on a later day: now a mistake with one lapse.
+        let st = replay(&[(10, false), (11, false)]);
+        assert_eq!((st.box_idx, st.lapses, st.last_lapse_day), (0, 1, Some(11)));
+        assert!(st.is_mistake());
+        assert_eq!(st.level(), Level::Mistake);
+        assert_eq!(st.days_to_clear_mistake(), 2);
+
+        // Spelled right first, forgotten the next day: a mistake.
+        let st = replay(&[(10, true), (11, false)]);
+        assert_eq!((st.box_idx, st.due_day, st.lapses), (0, 11, 1));
+        assert_eq!(st.level(), Level::Mistake);
+    }
+
+    #[test]
+    fn a_mistake_clears_after_right_on_two_days() {
+        let mut s1 = replay(&[(9, true), (10, false)]);
         assert_eq!((s1.box_idx, s1.due_day, s1.lapses), (0, 10, 1));
         assert!(s1.is_mistake());
         assert!(s1.is_due(10));
@@ -423,6 +559,7 @@ mod tests {
         assert_eq!((s1.box_idx, s1.due_day, s1.lapses), (1, 11, 1));
         assert!(s1.is_mistake(), "must stay in mistakes after same-day recovery");
         assert_eq!(s1.days_to_clear_mistake(), 1);
+        assert_eq!(s1.level(), Level::Mistake);
 
         // Another same-day correct does NOT clear mistakes.
         s1.apply(&rec(10, "en.notebook", true));
@@ -434,17 +571,32 @@ mod tests {
         assert_eq!((s1.box_idx, s1.due_day), (2, 13));
         assert!(!s1.is_mistake(), "two-day streak clears mistake");
         assert_eq!(s1.days_to_clear_mistake(), 0);
+        assert_eq!(s1.level(), Level::Learning);
+        assert_eq!(s1.lapses, 1, "lapses are kept for the record");
+    }
 
-        // Scenario 2: First-ever attempt is wrong, then recovered same day -> identical box 1 state.
-        let mut s2 = MemoryState::default();
-        s2.apply(&rec(10, "en.volcano", false));
-        assert_eq!((s2.box_idx, s2.lapses), (0, 1));
-        assert!(s2.is_mistake());
-        s2.apply(&rec(10, "en.volcano", true));
-        assert_eq!((s2.box_idx, s2.due_day, s2.lapses), (1, 11, 1));
-        assert!(s2.is_mistake());
-        s2.apply(&rec(11, "en.volcano", true));
-        assert!(!s2.is_mistake());
+    #[test]
+    fn levels_count_words() {
+        let save = std::env::temp_dir().join(format!("wordbook-levels-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&save);
+        let mut prog = Progress::open(&save).unwrap();
+        for (d, id, right) in [
+            (1, "a", true),
+            (2, "a", true),
+            (4, "a", true),
+            (8, "a", true), // mastered
+            (8, "b", true), // learning
+            (7, "c", true),
+            (8, "c", false), // mistake
+            (8, "d", false), // new: only missed on its first day
+        ] {
+            prog.record_practice(id, "u", right, d * 86_400, d).unwrap();
+        }
+        let counts = LevelCounts::of(&prog, ["a", "b", "c", "d", "e"]);
+        assert_eq!(counts, LevelCounts { new: 2, learning: 1, mistake: 1, mastered: 1 });
+        assert_eq!(counts.total(), 5);
+        assert_eq!(Level::SHOWN.iter().map(|l| counts.get(*l)).sum::<usize>(), 5);
+        let _ = std::fs::remove_dir_all(save);
     }
 
     #[test]
@@ -461,18 +613,15 @@ mod tests {
             m: "".into(),
         });
         assert_eq!(st.attempts, 0);
+        assert_eq!(st.first_day, None);
         assert!(!st.is_due(1));
         assert!(!st.is_mistake());
 
-        let mut a = MemoryState::default();
-        a.apply(&rec(10, "a", false));
-        a.apply(&rec(11, "a", false));
-        let mut b = MemoryState::default();
-        b.apply(&rec(12, "b", false));
+        let a = replay(&[(9, true), (10, false), (11, false)]);
+        let b = replay(&[(11, true), (12, false)]);
         assert!(mistake_sort_key("a", &a) < mistake_sort_key("b", &b), "more lapses come first");
 
-        let mut c = MemoryState::default();
-        c.apply(&rec(9, "c", false));
+        let c = replay(&[(8, true), (9, false)]);
         assert!(mistake_sort_key("b", &b) < mistake_sort_key("c", &c), "more recent lapse comes first on tie");
     }
 
@@ -526,10 +675,18 @@ mod tests {
 
         let save = base.join("save");
         let mut prog = Progress::open(&save).unwrap();
+        for id in ["en.ruler.x", "zh.日.sun", "en.ghost.missing"] {
+            prog.record_practice(id, "sm1/u01", true, 90, 9).unwrap();
+        }
         prog.record_practice("en.ruler.x", "sm1/u01", false, 100, 10).unwrap();
         prog.record_practice("zh.日.sun", "yw1a/u01", false, 101, 10).unwrap();
         // Record for a word from an un-downloaded / deleted unit: must be skipped silently.
         prog.record_practice("en.ghost.missing", "sm9/u99", false, 102, 10).unwrap();
+        prog.record_practice("en.bag.x", "sm1/u01", true, 103, 10).unwrap();
+        assert_eq!(idx.due_count(&prog, 10), 2, "the missing unit's word is not counted");
+        assert_eq!(idx.due_on(&prog, 10), 2, "missed words are due again the same day");
+        assert_eq!(idx.due_on(&prog, 11), 1, "the bag spelled right on its first day comes back tomorrow");
+        assert_eq!(idx.due_on(&prog, 12), 0);
 
         let mistakes = idx.mistake_entries(&prog);
         assert_eq!(mistakes.len(), 2, "missing unit record is skipped");

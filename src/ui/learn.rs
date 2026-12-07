@@ -2,12 +2,13 @@
 //! (for English), meaning and example. A card reads its word when it comes.
 //! Left and right turn the cards, A toggles phonics on English cards (and keeps
 //! advancing on Chinese cards), Y reads the word, X the example. Cards are not
-//! scored; they only note what was seen.
+//! scored; they only note what was seen. A unit's cards end by offering
+//! Practice; the Mistakes Book's cards end by going back to the book.
 
 use super::app::{Ctx, Nav, Screen};
 use super::canvas::{self as cv, Canvas};
 use super::input::Button;
-use super::practice::{Practice, SpellItem, SpellScreen};
+use super::practice::Practice;
 use super::text::Face;
 use super::widgets;
 use wordbook::i18n::{fill, t};
@@ -23,9 +24,6 @@ enum LearnOrigin {
 pub struct Learn {
     lesson: Lesson,
     origin: LearnOrigin,
-    /// Optional drill metadata when opened from the Mistakes Book (`X`).
-    mistake_items: Vec<SpellItem>,
-    mistake_pool: Vec<char>,
     i: usize,
     done: bool,
     choice: usize,
@@ -34,30 +32,14 @@ pub struct Learn {
 
 impl Learn {
     pub fn new(ctx: &mut Ctx, lesson: Lesson) -> Learn {
-        let mut learn = Learn {
-            lesson,
-            origin: LearnOrigin::Unit,
-            mistake_items: Vec::new(),
-            mistake_pool: Vec::new(),
-            i: 0,
-            done: false,
-            choice: 0,
-            shown_at: 0.0,
-        };
+        let mut learn = Learn { lesson, origin: LearnOrigin::Unit, i: 0, done: false, choice: 0, shown_at: 0.0 };
         learn.ensure_text(ctx);
         learn.show(ctx);
         learn
     }
 
-    /// Opens Learn cards for a list of words from the Mistakes Book (`X`).
-    pub fn for_mistakes(
-        ctx: &mut Ctx,
-        title: String,
-        chinese: bool,
-        words: Vec<Word>,
-        items: Vec<SpellItem>,
-        pool: Vec<char>,
-    ) -> Learn {
+    /// Opens Learn cards for a list of words from the Mistakes Book (`A`).
+    pub fn for_mistakes(ctx: &mut Ctx, title: String, chinese: bool, words: Vec<Word>) -> Learn {
         let lesson = Lesson {
             id: "mistakes".into(),
             title,
@@ -66,16 +48,7 @@ impl Learn {
             dir: std::path::PathBuf::new(),
             words,
         };
-        let mut learn = Learn {
-            lesson,
-            origin: LearnOrigin::Mistakes,
-            mistake_items: items,
-            mistake_pool: pool,
-            i: 0,
-            done: false,
-            choice: 0,
-            shown_at: 0.0,
-        };
+        let mut learn = Learn { lesson, origin: LearnOrigin::Mistakes, i: 0, done: false, choice: 0, shown_at: 0.0 };
         learn.ensure_text(ctx);
         learn.show(ctx);
         learn
@@ -119,13 +92,7 @@ impl Screen for Learn {
                 if self.choice == 0 {
                     return match self.origin {
                         LearnOrigin::Unit => Nav::Replace(Box::new(Practice::new(ctx, self.lesson.clone()))),
-                        LearnOrigin::Mistakes => Nav::Replace(Box::new(SpellScreen::mistakes(
-                            ctx,
-                            self.lesson.title.clone(),
-                            self.lesson.chinese(),
-                            self.mistake_items.clone(),
-                            self.mistake_pool.clone(),
-                        ))),
+                        LearnOrigin::Mistakes => Nav::Pop,
                     };
                 }
                 self.done = false;
@@ -191,7 +158,7 @@ impl Screen for Learn {
             );
             let primary = match self.origin {
                 LearnOrigin::Unit => t("go_practice"),
-                LearnOrigin::Mistakes => t("fix_mistakes"),
+                LearnOrigin::Mistakes => t("back_to_mistakes"),
             };
             for (k, label) in [primary, t("see_again")].iter().enumerate() {
                 let x = cv::W / 2.0 - 179.0 + k as f32 * 188.0;

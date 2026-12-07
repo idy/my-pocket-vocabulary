@@ -1,10 +1,10 @@
 id = "io.gizlet.lingo"
 name = "My Pocket Vocabulary"
-version = "0.3.1"
+version = "0.4.0"
 kind = "app"
 category = "app"
 subcategories = ["learning"]
-description = "Learn textbook words unit by unit: download books, listen on repeat, study cards with English phonics, practise spelling, review on spaced boxes, clear your mistakes book, and print portrait A4 picture worksheets."
+description = "Learn textbook words unit by unit: listen on repeat, study phonics cards and practise spelling; review what is due each day, keep a mistakes book and print A4 picture worksheets."
 color = "#7B5CFF"
 license = "MIT"
 runtime = 1
@@ -12,11 +12,11 @@ icon = "store/icon.png"
 cover = "store/cover.png"
 screenshots = [
     "store/screenshots/start.png",
-    "store/screenshots/carousel.png",
     "store/screenshots/unit.png",
     "store/screenshots/listen.png",
     "store/screenshots/learn.png",
     "store/screenshots/practice.png",
+    "store/screenshots/review.png",
     "store/screenshots/mistakes.png",
     "store/screenshots/print.png",
 ]
@@ -25,7 +25,7 @@ screenshots = [
 zh-CN = "我的口袋单词本"
 
 [descriptions]
-zh-CN = "跟着课本按单元学单词：支持熏听、自然拼读卡片、小键盘拼写、5 盒间隔记忆复习、独立错题本，还能一键打印竖版 A4 看图默写单。"
+zh-CN = "跟着课本按单元学单词：熏听、自然拼读卡片、小键盘拼写；每天复习到期的词，错词进错题本，还能打印竖版 A4 看图默写单。"
 
 [about]
 en = "store/about.en.md"
@@ -48,8 +48,8 @@ actions = { zh-CN = "返回；在开始页退出" }
 
 [[controls]]
 button = "x"
-action = "Textbooks; settings; hint; example; cards; cancel print"
-actions = { zh-CN = "选教材；熏听设置；提示；读例句；拼读卡；取消打印" }
+action = "Textbooks; listen settings; hint; read example; cancel print"
+actions = { zh-CN = "选教材；熏听设置；提示；读例句；取消打印" }
 
 [[controls]]
 button = "y"
