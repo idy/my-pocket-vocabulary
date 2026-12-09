@@ -36,7 +36,7 @@ chmod +x "$mock_cli"
 
 run() {
     GIZLET_SAVE_DIR="$1" WORDBOOK_TF2="$save/card" GIZLET_LANG=zh-CN WORDBOOK_SEED=7 \
-        GIZLET_CLI="$mock_cli" WORDBOOK_PRINT_OUT="${4:-}" \
+        GIZLET_CLI="$mock_cli" WORDBOOK_PRINT_OUT="${4:-}" WORDBOOK_WINDOW=1024x768 \
         WORDBOOK_SCRIPT="$3" WORDBOOK_CAPTURE="$2" ./target/debug/wordbook
 }
 shot() {

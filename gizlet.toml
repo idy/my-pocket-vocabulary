@@ -6,6 +6,7 @@ category = "app"
 subcategories = ["learning"]
 description = "Learn textbook words unit by unit: listen on repeat, study phonics cards and practise spelling; review what is due each day, keep a mistakes book and print A4 picture worksheets."
 color = "#7B5CFF"
+pattern = "store/pattern.png"
 license = "MIT"
 runtime = 1
 icon = "store/icon.png"
@@ -69,4 +70,19 @@ actions = { zh-CN = "下一单元；切换范围；列表翻页" }
 [[packages]]
 target = "aarch64-unknown-linux-gnu"
 tier = "lite"
+entry = "bin/wordbook"
+
+[[packages]]
+target = "x86_64-pc-windows-msvc"
+tier = "full"
+entry = "bin/wordbook.exe"
+
+[[packages]]
+target = "aarch64-apple-darwin"
+tier = "full"
+entry = "bin/wordbook"
+
+[[packages]]
+target = "x86_64-apple-darwin"
+tier = "full"
 entry = "bin/wordbook"
