@@ -91,38 +91,46 @@ fn covers_below(ctx: &mut Ctx, node: &Node) -> Vec<std::path::PathBuf> {
     out
 }
 
-/// A card for `node` filling (x, y, w, h): its cover with its title in the
-/// band at the top, or, for a series, its textbooks' covers fanned out on
-/// its colour under its title.
-pub fn card(ctx: &mut Ctx, c: &Canvas, node: &Node, (x, y, w, h): (f32, f32, f32, f32)) {
-    let shown = face_node(ctx, node).clone();
-    ctx.request_cover(&shown);
-    let color = color_of(&shown, ctx);
+/// Draw a card by path without cloning the node tree on cache hits.
+fn card_at_path(ctx: &mut Ctx, c: &Canvas, path: &str, area: (f32, f32, f32, f32)) {
+    let Some((shown_path, has_cover, has_book_cover, color, title)) = tree::find(&ctx.tree, path).map(|node| {
+        let shown = face_node(ctx, node);
+        (
+            shown.path.clone(),
+            shown.cover.is_some(),
+            shown.info.book_cover.is_some(),
+            color_of(shown, ctx),
+            shown.title(),
+        )
+    }) else {
+        return;
+    };
+    if !has_cover && has_book_cover {
+        if let Some(req) = tree::find(&ctx.tree, &shown_path).cloned() {
+            ctx.request_cover(&req);
+        }
+    }
+    let (x, y, w, h) = area;
     let k = w / 200.0;
     let (pw, ph) = (ctx.pixels(w), ctx.pixels(h));
-    let stamp = |p: &std::path::Path| {
-        std::fs::metadata(p).and_then(|m| m.modified()).map(|t| format!("{t:?}")).unwrap_or_default()
-    };
-    let below =
-        if shown.cover.is_none() && shown.info.book_cover.is_none() { covers_below(ctx, &shown) } else { Vec::new() };
-    let key = format!(
-        "card:{}:{pw}x{ph}:{:02x}{:02x}{:02x}:{}:{}",
-        shown.path,
-        color.r,
-        color.g,
-        color.b,
-        shown.cover.as_deref().map(stamp).unwrap_or_default(),
-        below.iter().map(|p| stamp(p)).collect::<String>()
-    );
-    let tex = ctx.made(key, |ctx| face(ctx, &shown, color, (pw, ph), &below));
+    let key = format!("card:{shown_path}:{pw}x{ph}:{:02x}{:02x}{:02x}:{}", color.r, color.g, color.b, ctx.tree_rev);
+    let tex = ctx.made(key, |ctx| {
+        let Some(shown) = tree::find(&ctx.tree, &shown_path).cloned() else {
+            return wordbook::images::Pixels { width: 1, height: 1, rgba: vec![0, 0, 0, 0] };
+        };
+        let below = if shown.cover.is_none() && shown.info.book_cover.is_none() {
+            covers_below(ctx, &shown)
+        } else {
+            Vec::new()
+        };
+        face(ctx, &shown, color, (pw, ph), &below)
+    });
     c.texture(&tex, x, y, w, h, cv::WHITE);
-    let title = shown.title();
     let shadow = alpha(cv::BLACK, 0.12);
-    if shown.cover.is_some() && shown.info.book_cover.is_some() {
-        return; // The printed title is already part of the jacket.
+    if has_cover && has_book_cover {
+        return;
     }
-    if shown.cover.is_some() {
-        // The cover leaves a band 62/400 of its height for the title.
+    if has_cover {
         let band = h * 62.0 / 400.0;
         let size = widgets::fit_size(&ctx.text, Face::Title, &title, 24.0 * k, 13.0 * k, w - 28.0 * k);
         let title = ctx.text.fit(Face::Title, &title, size, w - 28.0 * k);
@@ -236,12 +244,13 @@ pub fn stack_to(ctx: &Ctx, unit_path: &str) -> Vec<Box<dyn Screen>> {
 }
 
 fn crumb_title(ctx: &Ctx, c: &Canvas, crumb: &str, title: &str) {
-    let mut x = 24.0;
+    let (cl, cr) = c.content_x(920.0);
+    let mut x = cl + 24.0;
     if !crumb.is_empty() {
         let s = format!("{crumb} ›");
         x += c.text_mid(&ctx.text, Face::Bold, &s, x, 29.0, 16.0, cv::MUTED) + 10.0;
     }
-    let title = ctx.text.fit(Face::Title, title, 23.0, 560.0 - x);
+    let title = ctx.text.fit(Face::Title, title, 23.0, (cr - 80.0 - x).max(120.0));
     c.text_mid(&ctx.text, Face::Title, &title, x, 29.0, 23.0, cv::INK);
 }
 
@@ -263,12 +272,14 @@ fn below(node: &Node) -> String {
 pub struct Carousel {
     path: String,
     row: Shelf,
-    faces: Vec<Target>,
+    /// Cached card FBOs keyed by child index, repainted only when tree, fonts
+    /// or screen pixel scale change.
+    faces: HashMap<usize, (u64, u64, Target)>,
 }
 
 impl Carousel {
     pub fn new(path: &str, focus: Option<usize>) -> Carousel {
-        Carousel { path: path.to_string(), row: Shelf::new(focus.unwrap_or(0)), faces: Vec::new() }
+        Carousel { path: path.to_string(), row: Shelf::new(focus.unwrap_or(0)), faces: HashMap::new() }
     }
 }
 
@@ -299,44 +310,63 @@ impl Screen for Carousel {
     }
 
     fn prepare(&mut self, ctx: &mut Ctx) {
-        let Some(node) = tree::find(&ctx.tree, &self.path).cloned() else { return };
-        self.row.prepare(node.children.len());
-        let (w, h) = (ctx.pixels(CARD_W + 2.0 * FACE_PAD), ctx.pixels(CARD_H + 2.0 * FACE_PAD));
+        let Some(n) = tree::find(&ctx.tree, &self.path).map(|node| node.children.len()) else { return };
+        let view_w = Canvas::now().view_w();
+        self.row.prepare(n, view_w);
+        let size = (ctx.pixels(CARD_W + 2.0 * FACE_PAD), ctx.pixels(CARD_H + 2.0 * FACE_PAD));
         let tc = Canvas::for_target(ctx.px);
-        for (k, &(i, _)) in self.row.visible.iter().enumerate() {
-            if self.faces.get(k).is_none_or(|f| f.size() != (w, h)) {
-                let face = Target::new(w, h);
-                if k < self.faces.len() {
-                    self.faces[k] = face;
-                } else {
-                    self.faces.push(face);
+        let tree_rev = ctx.tree_rev;
+        let font_gen = ctx.text.generation();
+        self.faces.retain(|index, _| self.row.visible.iter().any(|(i, _)| i == index));
+        let missing: Vec<(usize, String)> = self
+            .row
+            .visible
+            .iter()
+            .filter_map(|&(i, _)| {
+                let fresh = self
+                    .faces
+                    .get(&i)
+                    .is_some_and(|(tr, fg, target)| *tr == tree_rev && *fg == font_gen && target.size() == size);
+                if fresh {
+                    return None;
                 }
+                let child_path = tree::find(&ctx.tree, &self.path)?.children.get(i)?.path.clone();
+                Some((i, child_path))
+            })
+            .collect();
+        for (i, child_path) in missing {
+            let (tr, fg, target) =
+                self.faces.entry(i).or_insert_with(|| (tree_rev, font_gen, Target::new(size.0, size.1)));
+            if target.size() != size {
+                *target = Target::new(size.0, size.1);
             }
-            let child = &node.children[i];
-            self.faces[k].paint(|| {
+            target.paint(|| {
                 let at = (FACE_PAD, FACE_PAD, CARD_W, CARD_H);
                 widgets::soft_shadow(ctx, &tc, at, CARD_R, 14.0, 30.0, alpha(cv::rgb(0x1f1b2e), 0.22));
-                card(ctx, &tc, child, at);
+                card_at_path(ctx, &tc, &child_path, at);
             });
+            *tr = tree_rev;
+            *fg = font_gen;
         }
     }
 
     fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
-        let Some(node) = tree::find(&ctx.tree, &self.path).cloned() else { return };
+        let Some(node) = tree::find(&ctx.tree, &self.path) else { return };
+        let (_, cr) = c.content_x(920.0);
         crumb_title(ctx, c, &parent_title(ctx, &self.path), &node.title());
         let n = node.children.len();
         if n == 0 {
             return;
         }
         let count = format!("{} / {}", self.row.focus + 1, n);
-        c.text_right(&ctx.text, Face::Bold, &count, 616.0, 29.0, 16.0, cv::MUTED);
-        for (k, &(_, d)) in self.row.visible.iter().enumerate() {
-            if let Some(face) = self.faces.get(k) {
+        c.text_right(&ctx.text, Face::Bold, &count, cr - 24.0, 29.0, 16.0, cv::MUTED);
+        for &(i, d) in &self.row.visible {
+            if let Some((_, _, face)) = self.faces.get(&i) {
                 self.row.draw(c, face, d, (CARD_X, CARD_Y), (CARD_W + 2.0 * FACE_PAD, CARD_H + 2.0 * FACE_PAD), 1.0);
             }
         }
         let child = &node.children[self.row.focus];
-        let name = ctx.text.fit(Face::Title, &child.title(), 30.0, 600.0);
+        let name = ctx.text.fit(Face::Title, &child.title(), 30.0, (c.view_w() - 40.0).min(780.0));
         c.text_center(&ctx.text, Face::Title, &name, cv::W / 2.0, 373.0, 30.0, cv::INK);
         c.text_center(&ctx.text, Face::Bold, &below(child), cv::W / 2.0, 409.0, 17.0, cv::MUTED);
         widgets::hints(ctx, c, &[("A", t("open")), ("←→", t("choose")), ("B", t("back"))], false);
@@ -397,51 +427,58 @@ impl Rows {
 }
 
 /// The cover beside a list, and what it holds below it.
-fn side(ctx: &mut Ctx, c: &Canvas, node: &Node, sub: &str) {
-    let at = (22.0, TOP + 14.0, 156.0, 208.0);
+fn side_by_path(ctx: &mut Ctx, c: &Canvas, cl: f32, path: &str, sub: &str) {
+    let at = (cl + 22.0, TOP + 14.0, 156.0, 208.0);
     widgets::soft_shadow(ctx, c, at, 22.0, 14.0, 30.0, alpha(cv::rgb(0x1f1b2e), 0.22));
-    card(ctx, c, node, at);
-    c.text_center(&ctx.text, Face::Bold, sub, 100.0, TOP + 14.0 + 208.0 + 24.0, 16.0, cv::MUTED);
+    card_at_path(ctx, c, path, at);
+    c.text_center(&ctx.text, Face::Bold, sub, cl + 100.0, TOP + 14.0 + 208.0 + 24.0, 16.0, cv::MUTED);
 }
 
-fn row_box(ctx: &mut Ctx, c: &Canvas, y: f32, focused: bool) {
+fn row_box(c: &Canvas, list_x: f32, list_w: f32, y: f32, focused: bool) {
     if focused {
-        widgets::round(ctx, c, LIST_X, y, LIST_W, ROW, 16.0, cv::PURPLE);
-        widgets::round(ctx, c, LIST_X + 3.0, y + 3.0, LIST_W - 6.0, ROW - 6.0, 13.0, cv::SURFACE);
+        c.fill(list_x, y, list_w, ROW, 16.0, cv::PURPLE);
+        c.fill(list_x + 3.0, y + 3.0, list_w - 6.0, ROW - 6.0, 13.0, cv::SURFACE);
     }
-}
-
-fn progress_end(ctx: &Ctx, c: &Canvas, right: f32, cy: f32, progress: Option<f32>) {
-    match progress {
-        Some(p) => {
-            let pct = format!("{}%", (p * 100.0).round());
-            let x = c.text_right(&ctx.text, Face::Bold, &pct, right, cy, 15.0, cv::PURPLE_DARK);
-            widgets::bar(c, x - 82.0, cy - 5.0, 72.0, 10.0, p, cv::PURPLE);
-        }
-        None => {
-            c.text_right(&ctx.text, Face::Bold, t("waiting"), right, cy, 15.0, cv::MUTED);
-        }
-    }
-}
-
-fn cloud_end(ctx: &Ctx, c: &Canvas, right: f32, cy: f32, bytes: u64) {
-    let x = c.text_right(&ctx.text, Face::Bold, &size(bytes), right, cy, 15.0, cv::MUTED);
-    widgets::cloud(c, x - 16.0, cy, 22.0, cv::MUTED);
 }
 
 pub struct BookList {
     path: String,
     rows: Rows,
+    /// Cached `(present_units, total_units, total_bytes)` per child book.
+    book_stats: Vec<(usize, usize, u64)>,
+    stats_stamp: Option<(u64, u64)>,
 }
 
 impl BookList {
     pub fn new(path: &str, focus: Option<usize>) -> BookList {
-        BookList { path: path.to_string(), rows: Rows { focus: focus.unwrap_or(0), scroll: 0.0 } }
+        BookList {
+            path: path.to_string(),
+            rows: Rows { focus: focus.unwrap_or(0), scroll: 0.0 },
+            book_stats: Vec::new(),
+            stats_stamp: None,
+        }
+    }
+
+    fn refresh_stats(&mut self, ctx: &Ctx) {
+        let stamp = (ctx.tree_rev, ctx.status.finished);
+        if self.stats_stamp == Some(stamp) {
+            return;
+        }
+        self.stats_stamp = Some(stamp);
+        self.book_stats.clear();
+        let Some(node) = tree::find(&ctx.tree, &self.path) else { return };
+        for book in &node.children {
+            let total = book.info.episodes.len();
+            let present = book.info.episodes.iter().filter(|e| here(book, e) != Here::Missing).count();
+            let bytes = book.info.episodes.iter().map(|e| e.size()).sum();
+            self.book_stats.push((present, total, bytes));
+        }
     }
 }
 
 impl Screen for BookList {
     fn update(&mut self, ctx: &mut Ctx) -> Nav {
+        self.refresh_stats(ctx);
         let Some(node) = tree::find(&ctx.tree, &self.path) else { return Nav::Pop };
         let n = node.children.len();
         self.rows.keys(ctx, n);
@@ -455,37 +492,81 @@ impl Screen for BookList {
     }
 
     fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
-        let Some(node) = tree::find(&ctx.tree, &self.path).cloned() else { return };
-        crumb_title(ctx, c, &parent_title(ctx, &self.path), &node.title());
-        let selected = node.children.get(self.rows.focus).unwrap_or(&node);
-        side(ctx, c, selected, &below(&node));
-        let rows: Vec<Row> = (0..node.children.len()).map(Row::Item).collect();
+        self.refresh_stats(ctx);
+        let Some((title, side_path, sub, count)) = tree::find(&ctx.tree, &self.path).map(|node| {
+            let selected = node.children.get(self.rows.focus).unwrap_or(node);
+            (node.title(), selected.path.clone(), below(node), node.children.len())
+        }) else {
+            return;
+        };
+        let (cl, cr) = c.content_x(920.0);
+        let list_x = cl + LIST_X;
+        let list_w = (cr - 18.0 - list_x).max(LIST_W);
+        let text_x = cl + TEXT_X;
+        let title_w = (list_w - 172.0).max(250.0);
+        crumb_title(ctx, c, &parent_title(ctx, &self.path), &title);
+        side_by_path(ctx, c, cl, &side_path, &sub);
+        let Some(node) = tree::find(&ctx.tree, &self.path) else { return };
+        let rows: Vec<Row> = (0..count).map(Row::Item).collect();
         let at = self.rows.layout(&rows, ctx.dt);
-        c.clip(LIST_X - 4.0, TOP, cv::W - LIST_X + 4.0, LIST_BOTTOM - TOP);
+        let right = list_x + list_w - 16.0;
+        c.clip(list_x - 4.0, TOP, list_w + 8.0, LIST_BOTTOM - TOP);
+        // Pass 1: row highlight & right-side icons/bars (ShapeAtlas).
         for (k, book) in node.children.iter().enumerate() {
             let y = TOP + 6.0 + at[k] - self.rows.scroll;
             if y + ROW < TOP || y > LIST_BOTTOM {
                 continue;
             }
-            row_box(ctx, c, y, k == self.rows.focus);
+            row_box(c, list_x, list_w, y, k == self.rows.focus);
             let cy = y + ROW / 2.0;
-            let title = ctx.text.fit(Face::Title, &book.title(), 21.0, 250.0);
-            c.text_mid(&ctx.text, Face::Title, &title, TEXT_X, cy - 9.0, 21.0, cv::INK);
-            c.text_mid(&ctx.text, Face::Bold, &below(book), TEXT_X, cy + 14.0, 13.0, cv::MUTED);
-            let units: Vec<_> = book.info.episodes.iter().collect();
-            let present = units.iter().filter(|e| here(book, e) != Here::Missing).count();
-            let right = LIST_X + LIST_W - 16.0;
+            let (present, total, bytes) = self.book_stats.get(k).copied().unwrap_or((0, book.info.episodes.len(), 0));
+            if let Some(Some(p)) = ctx.status.book(&book.path) {
+                let pct = format!("{}%", (p * 100.0).round());
+                let x = right - ctx.text.measure(Face::Bold, &pct, 15.0);
+                widgets::bar(c, x - 82.0, cy - 5.0, 72.0, 10.0, p, cv::PURPLE);
+            } else if ctx.status.book(&book.path).is_none() {
+                if present == total {
+                    let x = right - ctx.text.measure(Face::Bold, t("downloaded_mark"), 15.0);
+                    widgets::check(c, x - 14.0, cy, 20.0, cv::GREEN);
+                } else if present > 0 {
+                    let s = format!("{present} / {total}");
+                    let x = right - ctx.text.measure(Face::Bold, &s, 15.0);
+                    widgets::cloud(c, x - 16.0, cy, 22.0, cv::MUTED);
+                } else {
+                    let s = size(bytes);
+                    let x = right - ctx.text.measure(Face::Bold, &s, 15.0);
+                    widgets::cloud(c, x - 16.0, cy, 22.0, cv::MUTED);
+                }
+            }
+        }
+        // Pass 2: all row text (FontAtlas).
+        for (k, book) in node.children.iter().enumerate() {
+            let y = TOP + 6.0 + at[k] - self.rows.scroll;
+            if y + ROW < TOP || y > LIST_BOTTOM {
+                continue;
+            }
+            let cy = y + ROW / 2.0;
+            let title = ctx.text.fit(Face::Title, &book.title(), 21.0, title_w);
+            c.text_mid(&ctx.text, Face::Title, &title, text_x, cy - 9.0, 21.0, cv::INK);
+            c.text_mid(&ctx.text, Face::Bold, &below(book), text_x, cy + 14.0, 13.0, cv::MUTED);
+            let (present, total, bytes) = self.book_stats.get(k).copied().unwrap_or((0, book.info.episodes.len(), 0));
             if let Some(p) = ctx.status.book(&book.path) {
-                progress_end(ctx, c, right, cy, p);
-            } else if present == units.len() {
-                let x = c.text_right(&ctx.text, Face::Bold, t("downloaded_mark"), right, cy, 15.0, cv::GREEN_DARK);
-                widgets::check(c, x - 14.0, cy, 20.0, cv::GREEN);
+                match p {
+                    Some(p) => {
+                        let pct = format!("{}%", (p * 100.0).round());
+                        c.text_right(&ctx.text, Face::Bold, &pct, right, cy, 15.0, cv::PURPLE_DARK);
+                    }
+                    None => {
+                        c.text_right(&ctx.text, Face::Bold, t("waiting"), right, cy, 15.0, cv::MUTED);
+                    }
+                }
+            } else if present == total {
+                c.text_right(&ctx.text, Face::Bold, t("downloaded_mark"), right, cy, 15.0, cv::GREEN_DARK);
             } else if present > 0 {
-                let s = format!("{present} / {}", units.len());
-                let x = c.text_right(&ctx.text, Face::Bold, &s, right, cy, 15.0, cv::MUTED);
-                widgets::cloud(c, x - 16.0, cy, 22.0, cv::MUTED);
+                let s = format!("{present} / {total}");
+                c.text_right(&ctx.text, Face::Bold, &s, right, cy, 15.0, cv::MUTED);
             } else {
-                cloud_end(ctx, c, right, cy, units.iter().map(|e| e.size()).sum());
+                c.text_right(&ctx.text, Face::Bold, &size(bytes), right, cy, 15.0, cv::MUTED);
             }
         }
         c.unclip();
@@ -498,7 +579,13 @@ pub struct UnitList {
     rows: Rows,
     /// Sense IDs of each downloaded unit, read once a download has finished.
     senses: HashMap<String, Vec<String>>,
-    read_at: Option<u64>,
+    /// Cached `Here` state per episode (avoids per-frame filesystem `stat()`).
+    states: Vec<Here>,
+    /// Cached missing bytes total across all missing episodes.
+    missing_bytes: u64,
+    /// Cached `(has_whole_download_row, item_count)`.
+    has_missing: bool,
+    read_at: Option<(u64, u64)>,
     /// The unit to choose once the list is first shown.
     focus_unit: Option<String>,
 }
@@ -509,38 +596,45 @@ impl UnitList {
             path: path.to_string(),
             rows: Rows { focus: 0, scroll: 0.0 },
             senses: HashMap::new(),
+            states: Vec::new(),
+            missing_bytes: 0,
+            has_missing: false,
             read_at: None,
             focus_unit: focus_unit.map(str::to_string),
         }
     }
 
     fn read(&mut self, ctx: &mut Ctx) {
-        self.read_at = Some(ctx.status.finished);
+        self.read_at = Some((ctx.tree_rev, ctx.status.finished));
         self.senses.clear();
+        self.states.clear();
+        self.missing_bytes = 0;
+        self.has_missing = false;
         let Some(book) = tree::find(&ctx.tree, &self.path).cloned() else { return };
         for e in &book.info.episodes {
-            if here(&book, e) != Here::Missing {
-                if let Some(lesson) = ctx.lesson(&book, &e.dir) {
-                    self.senses.insert(e.dir.clone(), lesson.words.iter().map(|w| w.id.clone()).collect());
-                }
+            let st = here(&book, e);
+            self.states.push(st);
+            if st == Here::Missing {
+                self.has_missing = true;
+                self.missing_bytes = self.missing_bytes.saturating_add(e.size());
+            } else if let Some(lesson) = ctx.lesson(&book, &e.dir) {
+                self.senses.insert(e.dir.clone(), lesson.words.iter().map(|w| w.id.clone()).collect());
             }
         }
     }
 
-    /// Items: the whole-book download when anything is missing, then units.
-    fn items(book: &Node) -> (bool, usize) {
-        let missing = book.info.episodes.iter().any(|e| here(book, e) == Here::Missing);
-        (missing, book.info.episodes.len() + usize::from(missing))
+    fn items(&self, episodes: usize) -> (bool, usize) {
+        (self.has_missing, episodes + usize::from(self.has_missing))
     }
 }
 
 impl Screen for UnitList {
     fn update(&mut self, ctx: &mut Ctx) -> Nav {
-        if self.read_at != Some(ctx.status.finished) {
+        if self.read_at != Some((ctx.tree_rev, ctx.status.finished)) {
             self.read(ctx);
         }
         let Some(book) = tree::find(&ctx.tree, &self.path).cloned() else { return Nav::Pop };
-        let (whole, n) = Self::items(&book);
+        let (whole, n) = self.items(book.info.episodes.len());
         if let Some(unit) = self.focus_unit.take() {
             if let Some(k) = book.info.episodes.iter().position(|e| e.dir == unit) {
                 self.rows.focus = k + usize::from(whole);
@@ -557,8 +651,10 @@ impl Screen for UnitList {
             ctx.download_book(&self.path);
             return Nav::Stay;
         }
-        let episode = &book.info.episodes[self.rows.focus - usize::from(whole)];
-        if here(&book, episode) == Here::Missing {
+        let ep_idx = self.rows.focus - usize::from(whole);
+        let episode = &book.info.episodes[ep_idx];
+        let state = self.states.get(ep_idx).copied().unwrap_or(Here::Missing);
+        if state == Here::Missing {
             ctx.download_unit(&self.path, &episode.dir);
             return Nav::Stay;
         }
@@ -573,13 +669,25 @@ impl Screen for UnitList {
     }
 
     fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
-        let Some(book) = tree::find(&ctx.tree, &self.path).cloned() else { return };
+        if self.read_at != Some((ctx.tree_rev, ctx.status.finished)) {
+            self.read(ctx);
+        }
+        let Some((book_title, grouped, count)) = tree::find(&ctx.tree, &self.path)
+            .map(|b| (b.title(), b.info.episodes.iter().any(|e| !e.group.is_empty()), b.info.episodes.len()))
+        else {
+            return;
+        };
+        let (cl, cr) = c.content_x(920.0);
+        let list_x = cl + LIST_X;
+        let list_w = (cr - 18.0 - list_x).max(LIST_W);
+        let text_x = cl + TEXT_X;
+        let name_w = (list_w - 182.0).max(240.0);
+        let sub_w = (list_w - 162.0).max(260.0);
         let textbook = parent_title(ctx, &self.path);
-        crumb_title(ctx, c, &textbook, &book.title());
-        let grouped = book.info.episodes.iter().any(|e| !e.group.is_empty());
-        let count = book.info.episodes.len();
-        side(ctx, c, &book, &fill(if grouped { "n_lessons" } else { "n_units" }, &[&count]));
-        let (whole, _) = Self::items(&book);
+        crumb_title(ctx, c, &textbook, &book_title);
+        side_by_path(ctx, c, cl, &self.path, &fill(if grouped { "n_lessons" } else { "n_units" }, &[&count]));
+        let Some(book) = tree::find(&ctx.tree, &self.path) else { return };
+        let (whole, _) = self.items(book.info.episodes.len());
         let mut rows: Vec<Row> = Vec::new();
         if whole {
             rows.push(Row::Item(0));
@@ -593,9 +701,64 @@ impl Screen for UnitList {
             rows.push(Row::Item(k + usize::from(whole)));
         }
         let at = self.rows.layout(&rows, ctx.dt);
-        let current = ctx.settings.unit.clone();
-        let right = LIST_X + LIST_W - 16.0;
-        c.clip(LIST_X - 4.0, TOP, cv::W - LIST_X + 4.0, LIST_BOTTOM - TOP);
+        let current = ctx.settings.unit.as_deref();
+        let right = list_x + list_w - 16.0;
+        let noun = if grouped { "n_chars" } else { "n_words" };
+        let now_tw = ctx.text.measure(Face::Bold, t("now"), 12.0) + 12.0;
+        c.clip(list_x - 4.0, TOP, list_w + 8.0, LIST_BOTTOM - TOP);
+        // Pass 1: row highlights, "now" badge pills, icons, bars (ShapeAtlas).
+        for (r, row) in rows.iter().enumerate() {
+            let y = TOP + 6.0 + at[r] - self.rows.scroll;
+            let Row::Item(item) = *row else { continue };
+            if y + ROW < TOP || y > LIST_BOTTOM {
+                continue;
+            }
+            row_box(c, list_x, list_w, y, item == self.rows.focus);
+            let cy = y + ROW / 2.0;
+            if whole && item == 0 {
+                match ctx.status.book(&self.path) {
+                    Some(Some(p)) => {
+                        let pct = format!("{}%", (p * 100.0).round());
+                        let x = right - ctx.text.measure(Face::Bold, &pct, 15.0);
+                        widgets::bar(c, x - 82.0, cy - 5.0, 72.0, 10.0, p, cv::PURPLE);
+                    }
+                    Some(None) => {}
+                    None => widgets::cloud(c, text_x + 12.0, cy, 24.0, cv::PURPLE_DARK),
+                }
+                continue;
+            }
+            let ep_idx = item - usize::from(whole);
+            let episode = &book.info.episodes[ep_idx];
+            let state = self.states.get(ep_idx).copied().unwrap_or(Here::Missing);
+            let name = ctx.text.fit(Face::Title, unit_name(episode), 21.0, name_w);
+            if current
+                .is_some_and(|u| u.strip_prefix(&self.path).and_then(|s| s.strip_prefix('/')) == Some(&episode.dir))
+            {
+                let w = ctx.text.measure(Face::Title, &name, 21.0);
+                c.fill(text_x + 8.0 + w, cy - 19.0, now_tw, 20.0, 7.0, cv::PURPLE);
+            }
+            match (state, ctx.status.wanted(&self.path, &episode.dir)) {
+                (Here::Missing, Some(Some(p))) => {
+                    let pct = format!("{}%", (p * 100.0).round());
+                    let x = right - ctx.text.measure(Face::Bold, &pct, 15.0);
+                    widgets::bar(c, x - 82.0, cy - 5.0, 72.0, 10.0, p, cv::PURPLE);
+                }
+                (Here::Missing, None) => {
+                    let s = size(episode.size());
+                    let x = right - ctx.text.measure(Face::Bold, &s, 15.0);
+                    widgets::cloud(c, x - 16.0, cy, 22.0, cv::MUTED);
+                }
+                (_, None) if state != Here::Missing => {
+                    let ids = self.senses.get(&episode.dir).map(Vec::as_slice).unwrap_or_default();
+                    if ids.iter().any(|id| ctx.progress.memory_state(id).is_some()) {
+                        let counts = LevelCounts::of(&ctx.progress, ids.iter().map(String::as_str));
+                        widgets::level_bar(c, (right - 84.0, cy - 4.5, 84.0, 9.0), &counts, None);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Pass 2: all row headings and labels (FontAtlas).
         for (r, row) in rows.iter().enumerate() {
             let y = TOP + 6.0 + at[r] - self.rows.scroll;
             let h = if matches!(row, Row::Head(_)) { HEAD } else { ROW };
@@ -604,70 +767,77 @@ impl Screen for UnitList {
             }
             let item = match row {
                 Row::Head(name) => {
-                    c.text_mid(&ctx.text, Face::Bold, name, TEXT_X, y + 20.0, 14.0, cv::PURPLE_DARK);
+                    c.text_mid(&ctx.text, Face::Bold, name, text_x, y + 20.0, 14.0, cv::PURPLE_DARK);
                     continue;
                 }
                 Row::Item(item) => *item,
             };
-            row_box(ctx, c, y, item == self.rows.focus);
             let cy = y + ROW / 2.0;
             if whole && item == 0 {
                 match ctx.status.book(&self.path) {
-                    Some(p) => {
-                        c.text_mid(&ctx.text, Face::Title, t("downloading"), TEXT_X, cy, 21.0, cv::PURPLE_DARK);
-                        progress_end(ctx, c, right, cy, p);
+                    Some(Some(p)) => {
+                        c.text_mid(&ctx.text, Face::Title, t("downloading"), text_x, cy, 21.0, cv::PURPLE_DARK);
+                        let pct = format!("{}%", (p * 100.0).round());
+                        c.text_right(&ctx.text, Face::Bold, &pct, right, cy, 15.0, cv::PURPLE_DARK);
+                    }
+                    Some(None) => {
+                        c.text_mid(&ctx.text, Face::Title, t("downloading"), text_x, cy, 21.0, cv::PURPLE_DARK);
+                        c.text_right(&ctx.text, Face::Bold, t("waiting"), right, cy, 15.0, cv::MUTED);
                     }
                     None => {
-                        widgets::cloud(c, TEXT_X + 12.0, cy, 24.0, cv::PURPLE_DARK);
                         c.text_mid(
                             &ctx.text,
                             Face::Title,
                             t("download_book"),
-                            TEXT_X + 32.0,
+                            text_x + 32.0,
                             cy,
                             21.0,
                             cv::PURPLE_DARK,
                         );
-                        let missing: u64 = book
-                            .info
-                            .episodes
-                            .iter()
-                            .filter(|e| here(&book, e) == Here::Missing)
-                            .map(|e| e.size())
-                            .sum();
-                        c.text_right(&ctx.text, Face::Bold, &size(missing), right, cy, 15.0, cv::MUTED);
+                        c.text_right(&ctx.text, Face::Bold, &size(self.missing_bytes), right, cy, 15.0, cv::MUTED);
                     }
                 }
                 continue;
             }
-            let episode = &book.info.episodes[item - usize::from(whole)];
-            let state = here(&book, episode);
+            let ep_idx = item - usize::from(whole);
+            let episode = &book.info.episodes[ep_idx];
+            let state = self.states.get(ep_idx).copied().unwrap_or(Here::Missing);
             let fade = if state == Here::Missing { 0.45 } else { 1.0 };
-            let name = unit_name(episode);
-            let noun = if grouped { "n_chars" } else { "n_words" };
-            let sub = if episode.label.is_empty() { fill(noun, &[&episode.words]) } else { episode.title.clone() };
-            let name = ctx.text.fit(Face::Title, name, 21.0, 240.0);
-            let w = c.text_mid(&ctx.text, Face::Title, &name, TEXT_X, cy - 9.0, 21.0, alpha(cv::INK, fade));
-            if current.as_deref() == Some(&format!("{}/{}", self.path, episode.dir)) {
-                let tw = ctx.text.measure(Face::Bold, t("now"), 12.0) + 12.0;
-                c.fill(TEXT_X + 8.0 + w, cy - 19.0, tw, 20.0, 7.0, cv::PURPLE);
-                c.text_center(&ctx.text, Face::Bold, t("now"), TEXT_X + 8.0 + w + tw / 2.0, cy - 9.0, 12.0, cv::WHITE);
+            let name = ctx.text.fit(Face::Title, unit_name(episode), 21.0, name_w);
+            let w = c.text_mid(&ctx.text, Face::Title, &name, text_x, cy - 9.0, 21.0, alpha(cv::INK, fade));
+            if current
+                .is_some_and(|u| u.strip_prefix(&self.path).and_then(|s| s.strip_prefix('/')) == Some(&episode.dir))
+            {
+                c.text_center(
+                    &ctx.text,
+                    Face::Bold,
+                    t("now"),
+                    text_x + 8.0 + w + now_tw / 2.0,
+                    cy - 9.0,
+                    12.0,
+                    cv::WHITE,
+                );
             }
-            let sub = ctx.text.fit(Face::Bold, &sub, 13.0, 260.0);
-            c.text_mid(&ctx.text, Face::Bold, &sub, TEXT_X, cy + 14.0, 13.0, alpha(cv::MUTED, fade));
+            let sub = if episode.label.is_empty() { fill(noun, &[&episode.words]) } else { episode.title.clone() };
+            let sub = ctx.text.fit(Face::Bold, &sub, 13.0, sub_w);
+            c.text_mid(&ctx.text, Face::Bold, &sub, text_x, cy + 14.0, 13.0, alpha(cv::MUTED, fade));
             match (state, ctx.status.wanted(&self.path, &episode.dir)) {
-                (Here::Missing, Some(p)) => progress_end(ctx, c, right, cy, p),
-                (Here::Missing, None) => cloud_end(ctx, c, right, cy, episode.size()),
+                (Here::Missing, Some(Some(p))) => {
+                    let pct = format!("{}%", (p * 100.0).round());
+                    c.text_right(&ctx.text, Face::Bold, &pct, right, cy, 15.0, cv::PURPLE_DARK);
+                }
+                (Here::Missing, Some(None)) => {
+                    c.text_right(&ctx.text, Face::Bold, t("waiting"), right, cy, 15.0, cv::MUTED);
+                }
+                (Here::Missing, None) => {
+                    c.text_right(&ctx.text, Face::Bold, &size(episode.size()), right, cy, 15.0, cv::MUTED);
+                }
                 (_, Some(_)) => {
                     c.text_right(&ctx.text, Face::Bold, t("updating"), right, cy, 15.0, cv::MUTED);
                 }
                 (_, None) => {
                     let ids = self.senses.get(&episode.dir).map(Vec::as_slice).unwrap_or_default();
-                    let spelled = ids.iter().any(|id| ctx.progress.memory_state(id).is_some());
-                    if spelled {
-                        let counts = LevelCounts::of(&ctx.progress, ids.iter().map(String::as_str));
-                        widgets::level_bar(c, (right - 84.0, cy - 4.5, 84.0, 9.0), &counts, None);
-                    } else {
+                    if !ids.iter().any(|id| ctx.progress.memory_state(id).is_some()) {
                         c.text_right(&ctx.text, Face::Bold, &fill(noun, &[&episode.words]), right, cy, 15.0, cv::MUTED);
                     }
                 }
@@ -677,8 +847,8 @@ impl Screen for UnitList {
         let a = if whole && self.rows.focus == 0 {
             t("download")
         } else {
-            match book.info.episodes.get(self.rows.focus.wrapping_sub(usize::from(whole))) {
-                Some(e) if here(&book, e) == Here::Missing => t("download"),
+            match self.states.get(self.rows.focus.wrapping_sub(usize::from(whole))).copied() {
+                Some(Here::Missing) => t("download"),
                 _ => t("learn_unit"),
             }
         };

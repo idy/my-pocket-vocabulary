@@ -26,7 +26,7 @@ use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use std::fmt::Write as _;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const MM: f32 = 72.0 / 25.4;
 /// Portrait A4 width in PDF points (`210 mm`).
@@ -144,9 +144,8 @@ impl FontBank {
 
     /// Resolves fonts in priority order:
     /// 1. `$GIZLET_FONT_DIR/GizletSans-{Regular,Bold}.{ttf,otf}`
-    /// 2. macOS system fonts (`PingFang`, `Hiragino Sans GB`, `STHeiti`, `Arial Unicode`)
-    /// 3. Linux system fonts (`NotoSansCJK`, `wqy-zenhei`, `DroidSansFallback`, `DejaVuSans`, `LiberationSans`)
-    /// 4. None (PDF built-in Helvetica fallback)
+    /// 2. macOS, Windows, and Linux system CJK & Latin fonts
+    /// 3. None (PDF built-in Helvetica fallback)
     pub fn load() -> FontBank {
         let mut bank = FontBank::default();
 
@@ -160,39 +159,58 @@ impl FontBank {
             }
         }
 
-        // 2 & 3. System CJK & Latin fonts on macOS and Linux.
+        // 2. System CJK & Latin fonts on macOS, Windows, and Linux.
+        let win_fonts = std::env::var_os("WINDIR")
+            .map(|w| PathBuf::from(w).join("Fonts"))
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows\Fonts"));
         let regular_has_cjk = bank.regular.as_ref().is_some_and(has_cjk);
         if !regular_has_cjk {
-            let cjk_candidates: &[&str] = &[
-                "/System/Library/Fonts/PingFang.ttc",
-                "/System/Library/Fonts/Hiragino Sans GB.ttc",
-                "/System/Library/Fonts/STHeiti Medium.ttc",
-                "/System/Library/Fonts/STHeiti Light.ttc",
-                "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-                "/Library/Fonts/Arial Unicode.ttf",
-                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-                "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-                "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-                "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+            let mut cjk_candidates: Vec<PathBuf> = vec![
+                "/System/Library/Fonts/PingFang.ttc".into(),
+                "/System/Library/Fonts/Hiragino Sans GB.ttc".into(),
+                "/System/Library/Fonts/STHeiti Medium.ttc".into(),
+                "/System/Library/Fonts/STHeiti Light.ttc".into(),
+                "/System/Library/Fonts/Supplemental/Arial Unicode.ttf".into(),
+                "/Library/Fonts/Arial Unicode.ttf".into(),
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc".into(),
+                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc".into(),
+                "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc".into(),
+                "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc".into(),
+                "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf".into(),
             ];
-            bank.cjk = load_first_cjk_font(cjk_candidates);
+            if cfg!(windows) {
+                for name in ["msyh.ttc", "simhei.ttf", "simsun.ttc", "Deng.ttf"] {
+                    cjk_candidates.push(win_fonts.join(name));
+                }
+            }
+            bank.cjk = load_first_cjk_font_paths(&cjk_candidates);
         }
 
         if bank.regular.is_none() && bank.cjk.is_none() {
-            bank.regular = load_first_font(&[
+            let mut regular_candidates: Vec<PathBuf> = vec![
                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into(),
                 "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf".into(),
                 "/System/Library/Fonts/Geneva.ttf".into(),
-            ]);
+            ];
+            if cfg!(windows) {
+                regular_candidates.push(win_fonts.join("segoeui.ttf"));
+                regular_candidates.push(win_fonts.join("arial.ttf"));
+            }
+            bank.regular = load_first_font(&regular_candidates);
         }
         if bank.bold.is_none() {
-            bank.bold = load_first_font(&[
+            let mut bold_candidates: Vec<PathBuf> = vec![
                 "/System/Library/Fonts/STHeiti Medium.ttc".into(),
                 "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc".into(),
                 "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf".into(),
                 "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf".into(),
-            ]);
+            ];
+            if cfg!(windows) {
+                bold_candidates.push(win_fonts.join("msyhbd.ttc"));
+                bold_candidates.push(win_fonts.join("segoeuib.ttf"));
+                bold_candidates.push(win_fonts.join("arialbd.ttf"));
+            }
+            bank.bold = load_first_font(&bold_candidates);
         }
 
         bank
@@ -252,8 +270,8 @@ fn load_first_font(paths: &[std::path::PathBuf]) -> Option<FontVec> {
     paths.iter().find_map(|p| load_font_file(p, false))
 }
 
-fn load_first_cjk_font(paths: &[&str]) -> Option<FontVec> {
-    paths.iter().find_map(|p| load_font_file(Path::new(p), true))
+fn load_first_cjk_font_paths(paths: &[PathBuf]) -> Option<FontVec> {
+    paths.iter().find_map(|p| load_font_file(p, true))
 }
 
 /// Builds a Portrait A4 PDF from `spec` using system / runtime fonts.

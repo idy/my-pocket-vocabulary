@@ -80,7 +80,7 @@ impl Listen {
             Some(at) => {
                 // A step without a recording, or without a player to play
                 // it, is still shown for a moment.
-                let silent = wordbook::gst::available().is_err()
+                let silent = !ctx.sound.available()
                     || match self.step.phase {
                         Phase::Word => word.audio.is_none(),
                         Phase::Example => word.example_audio.is_none(),
@@ -184,15 +184,17 @@ impl Screen for Listen {
     }
 
     fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
-        c.gradient_v(0.0, 0.0, cv::W, cv::H, cv::rgb(0x22c7b6), cv::TEAL_DEEP);
+        let (vl, vt, vw, vh) = (c.left(), c.top(), c.view_w(), c.view_h());
+        let (cl, cr) = c.content_x(920.0);
+        c.gradient_v(vl, vt, vw, vh, cv::rgb(0x22c7b6), cv::TEAL_DEEP);
         c.circle_gradient(180.0, 40.0, 260.0, alpha(cv::rgb(0x5be0d0), 0.6), alpha(cv::rgb(0x5be0d0), 0.0));
         let n = self.lesson.words.len();
-        let w = c.text_mid(&ctx.text, Face::Title, t("listen"), 24.0, 31.0, 23.0, cv::WHITE);
-        let unit = ctx.text.fit(Face::Bold, &self.lesson.title, 15.0, 360.0);
-        c.text_mid(&ctx.text, Face::Bold, &unit, 34.0 + w, 33.0, 15.0, alpha(cv::WHITE, 0.85));
+        let w = c.text_mid(&ctx.text, Face::Title, t("listen"), cl + 24.0, 31.0, 23.0, cv::WHITE);
+        let unit = ctx.text.fit(Face::Bold, &self.lesson.title, 15.0, (cr - cl - 160.0 - w).max(200.0));
+        c.text_mid(&ctx.text, Face::Bold, &unit, cl + 34.0 + w, 33.0, 15.0, alpha(cv::WHITE, 0.85));
         if n > 0 {
             let count = format!("{} / {n}", self.step.word + 1);
-            c.text_right(&ctx.text, Face::Bold, &count, 616.0, 31.0, 16.0, alpha(cv::WHITE, 0.85));
+            c.text_right(&ctx.text, Face::Bold, &count, cr - 24.0, 31.0, 16.0, alpha(cv::WHITE, 0.85));
             let word = self.lesson.words[self.step.word].clone();
             let chinese = self.lesson.chinese();
             c.fill(246.0, 66.0, 148.0, 148.0, 32.0, alpha(cv::BLACK, 0.13));
@@ -202,6 +204,17 @@ impl Screen for Listen {
                 c.fill(252.0, 66.0, 136.0, 136.0, 26.0, alpha(cv::rgb(0x0a2825), 0.45));
                 c.fill(298.0, 108.0, 14.0, 52.0, 5.0, cv::WHITE);
                 c.fill(328.0, 108.0, 14.0, 52.0, 5.0, cv::WHITE);
+            }
+            let reps = ctx.settings.reps;
+            let dots = reps as f32 * 20.0 - 8.0;
+            for r in 0..reps {
+                let on = self.playing && r < self.step.round;
+                c.circle(
+                    cv::W / 2.0 - dots / 2.0 + 6.0 + r as f32 * 20.0,
+                    326.0,
+                    6.0,
+                    alpha(cv::WHITE, if on { 1.0 } else { 0.32 }),
+                );
             }
             let reading = self.playing && self.step.phase == Phase::Word;
             let base = if chinese { 74.0 } else { 58.0 };
@@ -216,27 +229,16 @@ impl Screen for Listen {
             c.text_center(&ctx.text, Face::Title, &word.word, cv::W / 2.0, 252.0, size, cv::WHITE);
             let meaning = ctx.text.fit(Face::Bold, &word.meaning, 24.0, 580.0);
             c.text_center(&ctx.text, Face::Bold, &meaning, cv::W / 2.0, 296.0, 24.0, alpha(cv::WHITE, 0.92));
-            let reps = ctx.settings.reps;
-            let dots = reps as f32 * 20.0 - 8.0;
-            for r in 0..reps {
-                let on = self.playing && r < self.step.round;
-                c.circle(
-                    cv::W / 2.0 - dots / 2.0 + 6.0 + r as f32 * 20.0,
-                    326.0,
-                    6.0,
-                    alpha(cv::WHITE, if on { 1.0 } else { 0.32 }),
-                );
-            }
             if !word.example.is_empty() {
                 let lit = self.playing && self.step.phase == Phase::Example;
                 let a = if lit { 1.0 } else { 0.55 };
-                widgets::highlighted(
+                let drawn_lines = widgets::highlighted(
                     ctx,
                     c,
                     &word.example,
                     &word.word,
                     chinese,
-                    (cv::W / 2.0, 364.0),
+                    (cv::W / 2.0, 360.0),
                     19.0,
                     560.0,
                     (alpha(cv::WHITE, a), alpha(cv::rgb(0xfff3b0), a)),
@@ -244,8 +246,9 @@ impl Screen for Listen {
                     true,
                 );
                 if !chinese && !word.example_meaning.is_empty() {
+                    let tr_y = if drawn_lines <= 1 { 392.0 } else { 414.0 };
                     let tr = ctx.text.fit(Face::Bold, &word.example_meaning, 15.0, 560.0);
-                    c.text_center(&ctx.text, Face::Bold, &tr, cv::W / 2.0, 418.0, 15.0, alpha(cv::WHITE, 0.85 * a));
+                    c.text_center(&ctx.text, Face::Bold, &tr, cv::W / 2.0, tr_y, 15.0, alpha(cv::WHITE, 0.85 * a));
                 }
             }
         }
@@ -265,31 +268,39 @@ impl Screen for Listen {
 }
 
 fn draw_sheet(ctx: &mut Ctx, c: &Canvas, focus: usize) {
-    c.fill(0.0, 0.0, cv::W, cv::H, 0.0, alpha(cv::INK, 0.45));
+    c.fill(c.left(), c.top(), c.view_w(), c.view_h(), 0.0, alpha(cv::INK, 0.45));
     let (x, y, w) = (70.0, 196.0, 500.0);
+    c.shadow(x, y, w, 234.0, 26.0, 10.0, 26.0, alpha(cv::INK, 0.28), true);
     c.fill(x, y, w, 234.0, 26.0, cv::WHITE);
-    c.text_mid(&ctx.text, Face::Title, t("listen_settings"), x + 24.0, y + 30.0, 20.0, cv::INK);
     let s = &ctx.settings;
     let values = [
         s.reps.to_string(),
         (if s.example { t("yes_read") } else { t("no_read") }).to_string(),
         if s.timer == 0 { t("timer_off").to_string() } else { fill("timer_n", &[&s.timer]) },
     ];
-    for (k, (label, value)) in [t("reps"), t("read_example"), t("timer")].iter().zip(values.iter()).enumerate() {
+    let labels = [t("reps"), t("read_example"), t("timer")];
+    let right = x + w - 34.0;
+    // Pass 1: focus highlight + arrows in ShapeAtlas.
+    for (k, value) in values.iter().enumerate() {
         let ry = y + 56.0 + k as f32 * 54.0;
         if k == focus {
             c.fill(x + 14.0, ry, w - 28.0, 48.0, 14.0, cv::TEAL);
             c.fill(x + 17.0, ry + 3.0, w - 34.0, 42.0, 11.0, cv::SURFACE);
         }
-        c.text_mid(&ctx.text, Face::Bold, label, x + 32.0, ry + 24.0, 19.0, cv::INK);
-        let right = x + w - 34.0;
+        let vx = right - 16.0 - ctx.text.measure(Face::Bold, value, 19.0);
         let tri = |cx: f32, left: bool| {
             let d = if left { -1.0 } else { 1.0 };
             c.triangle((cx - 5.0 * d, ry + 17.0), (cx - 5.0 * d, ry + 31.0), (cx + 6.0 * d, ry + 24.0), cv::MUTED);
         };
         tri(right, false);
-        let vx = c.text_right(&ctx.text, Face::Bold, value, right - 16.0, ry + 24.0, 19.0, cv::TEAL_DARK);
         tri(vx - 14.0, true);
+    }
+    // Pass 2: all text in FontAtlas.
+    c.text_mid(&ctx.text, Face::Title, t("listen_settings"), x + 24.0, y + 30.0, 20.0, cv::INK);
+    for (k, (label, value)) in labels.iter().zip(values.iter()).enumerate() {
+        let ry = y + 56.0 + k as f32 * 54.0;
+        c.text_mid(&ctx.text, Face::Bold, label, x + 32.0, ry + 24.0, 19.0, cv::INK);
+        c.text_right(&ctx.text, Face::Bold, value, right - 16.0, ry + 24.0, 19.0, cv::TEAL_DARK);
     }
     widgets::hints(ctx, c, &[("↑↓", t("choose")), ("←→", t("adjust")), ("A", t("ok"))], false);
 }

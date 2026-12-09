@@ -136,7 +136,7 @@ impl Settings {
         );
         let tmp = save.join("settings.ini.new");
         std::fs::write(&tmp, text)?;
-        std::fs::rename(tmp, save.join("settings.ini"))
+        crate::replace_file(&tmp, &save.join("settings.ini"))
     }
 
     /// The library folder: the chosen folder, or the TF2 card when it is
@@ -164,8 +164,9 @@ mod tests {
         let save = std::env::temp_dir().join(format!("wordbook-settings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&save);
         assert_eq!(Settings::load(&save), Settings::default());
+        let custom = save.join("Words ");
         let chosen = Settings {
-            folder: Folder::Path("/media/tf2/Words ".into()),
+            folder: Folder::Path(custom.clone()),
             unit: Some("en/cambridge/super-minds/1/u01".into()),
             reps: 5,
             example: false,
@@ -177,7 +178,7 @@ mod tests {
         };
         chosen.store(&save).unwrap();
         assert_eq!(Settings::load(&save), chosen);
-        assert_eq!(chosen.root(None, &save), PathBuf::from("/media/tf2/Words "));
+        assert_eq!(chosen.root(None, &save), custom);
         assert_eq!(Settings::default().root(None, &save), save.join("library"));
         // An earlier version's settings and unknown values fall back to defaults.
         std::fs::write(

@@ -40,18 +40,34 @@ My Pocket Vocabulary is a Gizlet app for children learning the words of their te
 
 Controls are read through [gizlet-device-input](https://github.com/gizlet/device-input): `GIZLET_INPUT_CONFIG` sets a custom mapping (Escape, Tab, F1–F12 and modifiers are reserved for the system), and when no mapping file is set `GIZLET_SWAP_AB=1` swaps controller A and B, as the Launcher does.
 
+## Supported platforms
+
+| Platform | Target | Tier | Notes |
+| --- | --- | --- | --- |
+| Gizlet OS handhelds (R36S, R36MAX2) | `aarch64-unknown-linux-gnu` | `lite` | DRM/KMS via Gizlet runtime 1 (`libraylib.so`, GStreamer audio, Gizlet Sans font, `gizlet print`) |
+| macOS (Apple silicon) | `aarch64-apple-darwin` | `full` | Native HiDPI window, built-in raylib (`raudio`) MP3 audio, system CJK fonts for A4 PDF export |
+| macOS (Intel) | `x86_64-apple-darwin` | `full` | Cross-compiled on macOS; same desktop feature set |
+| Windows x64 | `x86_64-pc-windows-msvc` | `full` | Static MSVC CRT (no redistributable needed), native HiDPI, built-in `raudio` MP3 audio, Windows timezone & fonts |
+
+- **Why there is no web (`wasm32-unknown-emscripten`) package:** My Pocket Vocabulary ships no word lists and downloads textbooks, pictures, and MP3 recordings at run time from `https://pocketlibrary.cc/my-pocket-vocabulary/pocket-dir.json` into a persistent local library folder. The gizlet.io web player runs inside a sandboxed frame with `default-src 'self' data: blob:` CSP, which blocks those external catalogue and textbook downloads.
+
 ## Build and run
 
-Needs Rust 1.88 or newer. Recordings play through GStreamer when it is installed; without it the app runs silently. Text is drawn with [rayui](https://github.com/gizlet/rayui)'s fonts: Gizlet Sans from `GIZLET_FONT_DIR` on Gizlet OS, else the faces rayui embeds.
+Needs Rust 1.88 or newer. On desktop builds (macOS, Windows, Linux), MP3/WAV/OGG/QOA word and example recordings play natively through raylib's built-in `raudio` (`miniaudio` + `dr_mp3`) on a dedicated background thread with automatic 8-second idle device close (falling back to GStreamer for any other format). On Gizlet OS, recordings prefer Runtime 1's GStreamer and fall back to `raudio`. Text is drawn with [rayui](https://github.com/gizlet/rayui)'s fonts: Gizlet Sans from `GIZLET_FONT_DIR` on Gizlet OS, else the faces rayui embeds.
 
 | Command | Does |
 | --- | --- |
-| `./scripts/dev.sh run` | Opens the desktop window |
-| `./scripts/dev.sh test` | Runs the unit tests without raylib, then builds the UI |
-| `./scripts/dev.sh package` | Writes the `.gzl` package to `dist/`; needs zig and `GIZLET_RAYLIB_LIB` (see `scripts/package.sh`) |
-| `tools/screenshots.sh` | Recaptures `store/screenshots` from the online catalogue and exports sample portrait A4 PDFs into `samples/` |
+| `./scripts/dev.sh run` | Opens the resizable, HiDPI desktop window |
+| `./scripts/dev.sh build` | Builds the local debug executable using `Cargo.lock` |
+| `./scripts/dev.sh test` | Runs library tests (`--no-default-features`) and UI unit tests (`--bin wordbook`) |
+| `./scripts/dev.sh package [TARGET...]` | Writes `.gzl` packages to `dist/` (defaults to `aarch64-unknown-linux-gnu`, or pass `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-pc-windows-msvc`) |
+| `tools/screenshots.sh` | Recaptures `1024×768` `store/screenshots` from the online catalogue and exports sample portrait A4 PDFs into `samples/` |
 
-The Store package targets Gizlet OS ARM64 (lite) and uses its GStreamer runtime for textbook audio. Every push to `main` publishes `<version>-dev.<run number>` to the dev channel. Tag a commit on `main` with `v<version>` to publish a stable release.
+- **Gizlet OS packaging:** needs Python 3.11+ (or `uv`, or `PYTHON`), `zig`, target `aarch64-unknown-linux-gnu`, and `GIZLET_RAYLIB_LIB` pointing at Runtime 1's `libraylib.so` (see `scripts/package.sh`).
+- **macOS packaging:** run `./scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin` on macOS after `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
+- **Windows packaging:** run `./scripts/dev.sh package x86_64-pc-windows-msvc` on Windows with Visual Studio C++ tools, CMake, LLVM (`LIBCLANG_PATH`), and Python 3.11+ (`PYTHON=python`).
+
+Every push to `main` publishes `<version>-dev.<run number>` across all four targets to the Store's dev channel. Tag a commit on `main` with `v<version>` to publish a stable release.
 
 | Variable | Sets |
 | --- | --- |
@@ -61,9 +77,11 @@ The Store package targets Gizlet OS ARM64 (lite) and uses its GStreamer runtime 
 | `WORDBOOK_PRINT_OUT` | Export generated worksheet PDFs directly to this path on desktop without submitting to a printer |
 | `WORDBOOK_CATALOG` | Another catalogue than `https://pocketlibrary.cc/my-pocket-vocabulary/pocket-dir.json`; `file://` works |
 | `WORDBOOK_TF2` | The TF2 card's folder, instead of looking for it |
-| `WORDBOOK_SCRIPT`, `WORDBOOK_CAPTURE` | Button presses to replay, and where to save the screen when they end. A scripted run draws in a hidden window that never takes focus, and ignores the real keys |
+| `WORDBOOK_SCRIPT`, `WORDBOOK_CAPTURE` | Button presses to replay, and where to save the screen when they end. A scripted run draws in a hidden window that never takes focus, stays silent, and ignores real keys |
+| `WORDBOOK_MUTE` | Set to `1` to mute playback without opening an audio device |
+| `WORDBOOK_PROFILE` | Label for per-frame draw/vertex/CPU profiling logged on exit |
 | `WORDBOOK_SEED` | Fixes the shuffles |
-| `WORDBOOK_WINDOW` | The desktop window size, such as `1280x960`. On Gizlet OS the app takes the panel's size |
+| `WORDBOOK_WINDOW` | The desktop window size, such as `1024x768` or `1280x720` (default `800x600`). On Gizlet OS the app takes the panel's size |
 
 ## Key files
 

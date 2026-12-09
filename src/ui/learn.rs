@@ -28,11 +28,20 @@ pub struct Learn {
     done: bool,
     choice: usize,
     shown_at: f64,
+    cached_phonics: Option<(usize, phonics::Phonics)>,
 }
 
 impl Learn {
     pub fn new(ctx: &mut Ctx, lesson: Lesson) -> Learn {
-        let mut learn = Learn { lesson, origin: LearnOrigin::Unit, i: 0, done: false, choice: 0, shown_at: 0.0 };
+        let mut learn = Learn {
+            lesson,
+            origin: LearnOrigin::Unit,
+            i: 0,
+            done: false,
+            choice: 0,
+            shown_at: 0.0,
+            cached_phonics: None,
+        };
         learn.ensure_text(ctx);
         learn.show(ctx);
         learn
@@ -48,7 +57,15 @@ impl Learn {
             dir: std::path::PathBuf::new(),
             words,
         };
-        let mut learn = Learn { lesson, origin: LearnOrigin::Mistakes, i: 0, done: false, choice: 0, shown_at: 0.0 };
+        let mut learn = Learn {
+            lesson,
+            origin: LearnOrigin::Mistakes,
+            i: 0,
+            done: false,
+            choice: 0,
+            shown_at: 0.0,
+            cached_phonics: None,
+        };
         learn.ensure_text(ctx);
         learn.show(ctx);
         learn
@@ -128,6 +145,7 @@ impl Screen for Learn {
     }
 
     fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
+        let (cl, cr) = c.content_x(920.0);
         let n = self.lesson.words.len().max(1);
         let at = if self.done { n } else { self.i + 1 };
         let chinese = self.lesson.chinese();
@@ -136,16 +154,32 @@ impl Screen for Learn {
             (LearnOrigin::Unit, false) if ctx.settings.phonics => t("learn_phonics"),
             _ => t("learn"),
         };
-        let hw = c.text_mid(&ctx.text, Face::Title, header, 24.0, 31.0, 22.0, cv::INK);
-        let bar_x = (24.0 + hw + 14.0).max(104.0);
-        let bar_w = (544.0 - bar_x).max(160.0);
+        let hw = ctx.text.measure(Face::Title, header, 22.0);
+        let bar_x = (cl + 24.0 + hw + 14.0).max(cl + 104.0);
+        let count_str = format!("{at} / {n}");
+        let count_w = ctx.text.measure(Face::Bold, &count_str, 16.0);
+        let bar_w = (cr - 24.0 - count_w - 14.0 - bar_x).max(160.0);
         widgets::bar(c, bar_x, 24.0, bar_w, 13.0, at as f32 / n as f32, cv::BLUE);
-        c.text_right(&ctx.text, Face::Bold, &format!("{at} / {n}"), 616.0, 31.0, 16.0, cv::MUTED);
+        c.text_mid(&ctx.text, Face::Title, header, cl + 24.0, 31.0, 22.0, cv::INK);
+        c.text_right(&ctx.text, Face::Bold, &count_str, cr - 24.0, 31.0, 16.0, cv::MUTED);
 
         if self.done {
             c.circle(cv::W / 2.0, 186.0, 50.0, cv::BLUE_DARK);
             c.circle(cv::W / 2.0, 180.0, 50.0, cv::BLUE);
             widgets::check(c, cv::W / 2.0, 180.0, 56.0, cv::WHITE);
+            let primary = match self.origin {
+                LearnOrigin::Unit => t("go_practice"),
+                LearnOrigin::Mistakes => t("back_to_mistakes"),
+            };
+            let labels = [primary, t("see_again")];
+            for k in 0..2 {
+                let x = cv::W / 2.0 - 179.0 + k as f32 * 188.0;
+                if k == self.choice {
+                    widgets::block(c, x, 344.0, 170.0, 58.0, 18.0, cv::PURPLE, cv::PURPLE_DARK, 5.0);
+                } else {
+                    widgets::card(c, x, 344.0, 170.0, 58.0, 18.0, false);
+                }
+            }
             c.text_center(&ctx.text, Face::Title, t("learn_done"), cv::W / 2.0, 270.0, 32.0, cv::INK);
             c.text_center(
                 &ctx.text,
@@ -156,19 +190,9 @@ impl Screen for Learn {
                 18.0,
                 cv::MUTED,
             );
-            let primary = match self.origin {
-                LearnOrigin::Unit => t("go_practice"),
-                LearnOrigin::Mistakes => t("back_to_mistakes"),
-            };
-            for (k, label) in [primary, t("see_again")].iter().enumerate() {
+            for (k, label) in labels.iter().enumerate() {
                 let x = cv::W / 2.0 - 179.0 + k as f32 * 188.0;
-                let focused = k == self.choice;
-                if focused {
-                    widgets::block(c, x, 344.0, 170.0, 58.0, 18.0, cv::PURPLE, cv::PURPLE_DARK, 5.0);
-                } else {
-                    widgets::card(c, x, 344.0, 170.0, 58.0, 18.0, false);
-                }
-                let ink = if focused { cv::WHITE } else { cv::INK };
+                let ink = if k == self.choice { cv::WHITE } else { cv::INK };
                 c.text_center(&ctx.text, Face::Title, label, x + 85.0, 373.0, 22.0, ink);
             }
             widgets::hints(ctx, c, &[("A", t("ok")), ("←→", t("choose")), ("B", t("back"))], false);
@@ -177,21 +201,31 @@ impl Screen for Learn {
 
         let Some(word) = self.lesson.words.get(self.i).cloned() else { return };
         let lift = (1.0 - widgets::ease(((ctx.time - self.shown_at) / 0.2) as f32)) * 10.0;
+        // Pass 1: card shell + speaker icon in ShapeAtlas.
         widgets::card(c, 26.0, 66.0 + lift, 588.0, 232.0, 28.0, false);
+        if chinese {
+            c.circle(283.0, 247.0 + lift, 21.0, cv::rgb(0xfef3c7));
+            widgets::speaker(c, 283.0, 247.0 + lift, 24.0, cv::rgb(0xb45309), ctx.time, ctx.sound.busy());
+        } else {
+            c.circle(282.0, 254.0 + lift, 20.0, cv::rgb(0xfef3c7));
+            widgets::speaker(c, 282.0, 254.0 + lift, 22.0, cv::rgb(0xb45309), ctx.time, ctx.sound.busy());
+        }
+        // Pass 2: word illustration texture.
         widgets::picture(ctx, c, word.image.as_deref(), 46.0, 86.0 + lift, 192.0, 192.0, 22.0);
 
+        // Pass 3: phonics / word / tags / meaning / example.
         if chinese {
             let size = widgets::fit_size(&ctx.text, Face::Title, &word.word, 104.0, 22.0, 330.0);
             c.text_mid(&ctx.text, Face::Title, &word.word, 262.0, 140.0 + lift, size, cv::INK);
             let meaning = ctx.text.fit(Face::Bold, &word.meaning, 28.0, 330.0);
             c.text_mid(&ctx.text, Face::Bold, &meaning, 262.0, 202.0 + lift, 28.0, cv::SOFT);
-            c.circle(283.0, 247.0 + lift, 21.0, cv::rgb(0xfef3c7));
-            widgets::speaker(c, 283.0, 247.0 + lift, 24.0, cv::rgb(0xb45309), ctx.time, ctx.sound.busy());
         } else {
-            // English card: adjusted vertical rhythm leaving clear room for magic-e arc and phonics tags.
-            let ph = phonics::analyze(&word.word, word.phonics.as_ref());
+            if self.cached_phonics.as_ref().is_none_or(|(idx, _)| *idx != self.i) {
+                self.cached_phonics = Some((self.i, phonics::analyze(&word.word, word.phonics.as_ref())));
+            }
+            let ph = &self.cached_phonics.as_ref().unwrap().1;
             let show_ph = ctx.settings.phonics;
-            widgets::draw_phonics_word(ctx, c, &ph, (262.0, 118.0 + lift), 48.0, 22.0, 332.0, false, show_ph);
+            widgets::draw_phonics_word(ctx, c, ph, (262.0, 118.0 + lift), 48.0, 22.0, 332.0, false, show_ph);
             if show_ph {
                 widgets::draw_phonics_tags(ctx, c, &ph.tags, (262.0, 168.0 + lift), 332.0, false);
             } else {
@@ -202,12 +236,10 @@ impl Screen for Learn {
             }
             let meaning = ctx.text.fit(Face::Bold, &word.meaning, 24.0, 332.0);
             c.text_mid(&ctx.text, Face::Bold, &meaning, 262.0, 207.0 + lift, 24.0, cv::SOFT);
-            c.circle(282.0, 254.0 + lift, 20.0, cv::rgb(0xfef3c7));
-            widgets::speaker(c, 282.0, 254.0 + lift, 22.0, cv::rgb(0xb45309), ctx.time, ctx.sound.busy());
         }
 
         if !word.example.is_empty() {
-            widgets::highlighted(
+            let drawn_lines = widgets::highlighted(
                 ctx,
                 c,
                 &word.example,
@@ -221,8 +253,9 @@ impl Screen for Learn {
                 false,
             );
             if !chinese && !word.example_meaning.is_empty() {
+                let tr_y = if drawn_lines <= 1 { 374.0 } else { 402.0 };
                 let tr = ctx.text.fit(Face::Bold, &word.example_meaning, 16.0, 568.0);
-                c.text_mid(&ctx.text, Face::Bold, &tr, 36.0, 402.0, 16.0, cv::MUTED);
+                c.text_mid(&ctx.text, Face::Bold, &tr, 36.0, tr_y, 16.0, cv::MUTED);
             }
         }
 

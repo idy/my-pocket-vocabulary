@@ -71,6 +71,8 @@ pub struct Progress {
     /// Each sense's replayed 5-box spaced-repetition state.
     memory: HashMap<String, MemoryState>,
     seen: HashSet<String>,
+    /// Monotonic revision bumped whenever spelling history or seen records change.
+    rev: u64,
 }
 
 fn open_append(path: &Path) -> io::Result<(File, String)> {
@@ -104,7 +106,13 @@ impl Progress {
     fn apply(&mut self, r: &Record) {
         if r.s == SPELL && r.right().is_some() {
             self.memory.entry(r.id.clone()).or_default().apply(r);
+            self.rev = self.rev.wrapping_add(1);
         }
+    }
+
+    /// Monotonic revision that increments whenever history or seen state changes.
+    pub fn rev(&self) -> u64 {
+        self.rev
     }
 
     pub fn seen(&self, id: &str) -> bool {
@@ -209,6 +217,7 @@ impl Progress {
         if !self.seen.insert(id.to_string()) {
             return Ok(());
         }
+        self.rev = self.rev.wrapping_add(1);
         if let Some(f) = self.seen_file.as_mut() {
             writeln!(f, "{}", serde_json::to_string(&Seen { t: now, id: id.to_string() }).map_err(io::Error::other)?)?;
             f.flush()?;

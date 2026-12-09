@@ -8,7 +8,8 @@ My Pocket Vocabulary is free software under the MIT License (`LICENSE`, shipped 
 | Files | From | License |
 | --- | --- | --- |
 | `src/places.rs`, `src/ui/canvas.rs`, `src/ui/input.rs` | [Emulation Center](https://github.com/gizlet/emulation-center), Copyright (c) 2026 gizlet | MIT |
-| `scripts/package.sh`, `scripts/pack.py`, `scripts/zig-cc` | [Overeaten](https://github.com/gizlet/overeaten), Copyright (c) 2026 gizlet | MIT |
+| Procedural `ShapeAtlas` in `src/ui/canvas.rs`, background audio thread pattern in `src/ui/audio.rs` | [rayui](https://github.com/gizlet/rayui), Copyright (c) 2026 gizlet | MIT |
+| `scripts/package.sh`, `scripts/pack.py`, `scripts/zig-cc`, `.cargo/config.toml`, `scripts/msvc-static-crt.cmake` | [Overeaten](https://github.com/gizlet/overeaten), Copyright (c) 2026 gizlet | MIT |
 | `src/gst.rs`, `src/volume.rs`, `src/power.rs`, `src/ui/lock.rs`, the carousel in `src/ui/browse.rs`, `src/catalog.rs`, the app frame | [My Pocket Library](https://github.com/idy/my-pocket-library), Copyright (c) 2026 idy | MIT |
 
 Text is drawn with [rayui](https://github.com/gizlet/rayui) (MIT), which

@@ -33,6 +33,25 @@ pub fn load(path: &Path, max: (u32, u32)) -> Result<Pixels, String> {
     Ok(Pixels { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() })
 }
 
+/// Loads a picture cropped and scaled to fill `width`×`height` exactly.
+pub fn load_cover(path: &Path, width: u32, height: u32) -> Result<Pixels, String> {
+    let w = width.max(1);
+    let h = height.max(1);
+    let image = image::ImageReader::open(path)
+        .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?
+        .decode()
+        .map_err(|e| e.to_string())?;
+    let resized = if (image.width(), image.height()) == (w, h) {
+        image
+    } else {
+        image.resize_to_fill(w, h, FilterType::Triangle)
+    };
+    let rgba = resized.into_rgba8();
+    Ok(Pixels { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() })
+}
+
 pub fn save_png(path: &Path, pixels: &Pixels) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -47,7 +66,7 @@ pub fn save_png(path: &Path, pixels: &Pixels) -> Result<(), String> {
         image::ImageFormat::Png,
     )
     .map_err(|e| e.to_string())?;
-    std::fs::rename(tmp, path).map_err(|e| e.to_string())
+    crate::replace_file(&tmp, path).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

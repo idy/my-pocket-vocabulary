@@ -3,6 +3,7 @@
 //! below its maximum. Where there is no `amixer` (a computer), the player's
 //! own volume is used instead.
 
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 
 const PREFERRED: [&str; 6] = ["Master", "Playback", "PCM", "Speaker", "Headphone", "DAC"];
@@ -10,9 +11,15 @@ const HEADROOM_DB: f32 = 10.0;
 const SPAN_DB: f32 = 40.0;
 const MIN_SPAN_DB: f32 = 12.0;
 
+#[cfg(target_os = "linux")]
 fn amixer(args: &[&str]) -> Option<String> {
     let out = Command::new("amixer").args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn amixer(_args: &[&str]) -> Option<String> {
+    None
 }
 
 /// The first `[NUMBER<suffix>` in amixer's output, such as `[70%]` or `[-28.69dB]`.

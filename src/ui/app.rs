@@ -1,5 +1,6 @@
 //! The app: what every screen shares, the screen stack and the frame loop.
 
+use super::audio::{self, NativeAudio};
 use super::canvas::{self, Canvas};
 use super::input::{Button, Controls};
 use super::text::Text;
@@ -46,45 +47,113 @@ pub trait Screen {
 }
 
 /// Recordings played one after another.
-#[derive(Default)]
+///
+/// On Gizlet OS (`feature = "gizlet-os"`), prefers Gizlet runtime 1's GStreamer
+/// (`wordbook::gst`) and falls back to raylib's built-in `raudio` player. On
+/// desktop builds (macOS / Windows / Linux), prefers `raudio` (`miniaudio` +
+/// `dr_mp3`, no GStreamer needed) and falls back to GStreamer for formats
+/// `raudio` does not decode. Scripted runs (`WORDBOOK_SCRIPT` or
+/// `WORDBOOK_MUTE=1`) stay completely silent without opening any audio device.
 pub struct Sound {
     queue: VecDeque<PathBuf>,
-    player: Option<Player>,
+    gst: Option<Player>,
+    native: NativeAudio,
+    muted: bool,
     warned: bool,
+}
+
+impl Default for Sound {
+    fn default() -> Self {
+        let muted =
+            std::env::var_os("WORDBOOK_SCRIPT").is_some() || std::env::var("WORDBOOK_MUTE").is_ok_and(|v| v == "1");
+        Self { queue: VecDeque::new(), gst: None, native: NativeAudio::default(), muted, warned: false }
+    }
 }
 
 impl Sound {
     /// Stops what is playing and plays `paths` in turn.
     pub fn play(&mut self, paths: impl IntoIterator<Item = Option<PathBuf>>) {
-        self.player = None;
+        self.stop();
+        if self.muted {
+            return;
+        }
         self.queue = paths.into_iter().flatten().collect();
     }
 
     pub fn stop(&mut self) {
-        self.player = None;
+        self.gst = None;
+        self.native.stop();
         self.queue.clear();
+    }
+
+    pub fn shutdown(&mut self) {
+        self.stop();
+        self.native.shutdown();
     }
 
     /// Whether something is playing or waiting to.
     pub fn busy(&self) -> bool {
-        self.player.is_some() || !self.queue.is_empty()
+        self.gst.is_some() || self.native.busy() || !self.queue.is_empty()
+    }
+
+    /// Whether an audio playback backend is available on this device.
+    pub fn available(&self) -> bool {
+        if self.muted {
+            return false;
+        }
+        #[cfg(feature = "gizlet-os")]
+        {
+            wordbook::gst::available().is_ok() || !self.native.failed()
+        }
+        #[cfg(not(feature = "gizlet-os"))]
+        {
+            !self.native.failed() || wordbook::gst::available().is_ok()
+        }
     }
 
     /// Moves to the next recording when one ends. Returns a warning to show once.
     fn update(&mut self, volume: f64) -> Option<&'static str> {
-        if self.player.as_mut().is_some_and(|p| p.finished()) {
-            self.player = None;
+        if self.muted {
+            return None;
         }
-        while self.player.is_none() {
+        self.native.set_volume(volume as f32);
+        if self.gst.as_mut().is_some_and(|p| p.finished()) {
+            self.gst = None;
+        }
+        while self.gst.is_none() && !self.native.busy() {
             let path = self.queue.pop_front()?;
-            match Player::play(&path, volume) {
-                Ok(p) => self.player = Some(p),
-                Err(e) => {
-                    eprintln!("wordbook: {}: {e}", path.display());
-                    if wordbook::gst::available().is_err() && !self.warned {
-                        self.warned = true;
-                        self.queue.clear();
-                        return Some(t("no_player"));
+            let prefer_gst = cfg!(feature = "gizlet-os") || !audio::supports(&path) || self.native.failed();
+            if prefer_gst {
+                match Player::play(&path, volume) {
+                    Ok(p) => {
+                        self.gst = Some(p);
+                        continue;
+                    }
+                    Err(e) => {
+                        if audio::supports(&path)
+                            && !self.native.failed()
+                            && self.native.play(path.clone(), volume as f32)
+                        {
+                            continue;
+                        }
+                        eprintln!("wordbook: {}: {e}", path.display());
+                        if !self.available() && !self.warned {
+                            self.warned = true;
+                            self.queue.clear();
+                            return Some(t("no_player"));
+                        }
+                    }
+                }
+            } else if !self.native.play(path.clone(), volume as f32) {
+                match Player::play(&path, volume) {
+                    Ok(p) => self.gst = Some(p),
+                    Err(e) => {
+                        eprintln!("wordbook: {}: {e}", path.display());
+                        if !self.available() && !self.warned {
+                            self.warned = true;
+                            self.queue.clear();
+                            return Some(t("no_player"));
+                        }
                     }
                 }
             }
@@ -103,6 +172,8 @@ pub struct Ctx {
     pub tf2: Option<PathBuf>,
     /// The textbooks on the card, as the catalogue laid them out.
     pub tree: Vec<Node>,
+    /// Monotonic revision bumped whenever `tree` is reloaded.
+    pub tree_rev: u64,
     /// Cached sense_id -> word index over currently downloaded units.
     pub index: SenseIndex,
     pub progress: Progress,
@@ -116,22 +187,31 @@ pub struct Ctx {
     pub rng: Rng,
     /// The players' own volume, where the system volume cannot be set.
     player_volume: f64,
-    /// Pictures made in memory (smooth boxes, shadows, card faces), by what
-    /// they show and their size in pixels.
+    /// Pictures made in memory (shaded boxes, card covers), by key.
     made: HashMap<String, Texture2D>,
+    /// Bounded LRU cache of decoded word photos (`key -> (last_use_tick, tex)`).
+    photos: HashMap<String, (u64, Texture2D)>,
+    photo_tick: u64,
     requested_covers: std::collections::HashSet<String>,
-    /// Pixels per logical unit on the screen this frame.
+    /// Physical pixels per logical unit on the screen this frame (`scale * dpi`).
     pub px: f32,
+    /// Current local calendar day, refreshed once per second.
+    pub today: i64,
+    today_checked: f64,
     toast: Option<(String, f64)>,
     volume_until: f64,
+    #[cfg(target_os = "linux")]
     tf2_checked: f64,
     seen_finished: u64,
     /// The last sync failed because the network was out.
     pub offline: bool,
 }
 
+/// Maximum cached word-photo textures kept in VRAM before LRU eviction.
+const PHOTO_CACHE_CAP: usize = 80;
+
 impl Ctx {
-    fn new(scale: f32) -> Ctx {
+    fn new(pixel_scale: f32) -> Ctx {
         let save = wordbook::save_dir();
         let settings = Settings::load(&save);
         let progress = Progress::open(&save).unwrap_or_else(|e| {
@@ -142,7 +222,7 @@ impl Ctx {
         let volume = Volume::detect();
         let seed = std::env::var("WORDBOOK_SEED").ok().and_then(|s| s.parse().ok());
         let mut ctx = Ctx {
-            text: Text::new(scale, &extra),
+            text: Text::new(pixel_scale, &extra),
             input: Controls::new(),
             dt: 0.0,
             time: 0.0,
@@ -153,6 +233,7 @@ impl Ctx {
             save,
             tf2: wordbook::places::detect_tf2(),
             tree: Vec::new(),
+            tree_rev: 0,
             index: SenseIndex::default(),
             downloads: Downloads::start(),
             status: Status::default(),
@@ -160,16 +241,22 @@ impl Ctx {
             power_events: Vec::new(),
             sound: Sound::default(),
             made: HashMap::new(),
+            photos: HashMap::new(),
+            photo_tick: 0,
             requested_covers: Default::default(),
-            px: scale,
+            px: pixel_scale,
+            today: wordbook::today(),
+            today_checked: 0.0,
             rng: seed.map_or_else(Rng::from_time, Rng::new),
             toast: None,
             volume_until: 0.0,
+            #[cfg(target_os = "linux")]
             tf2_checked: 0.0,
             seen_finished: 0,
             offline: false,
         };
         ctx.reload();
+        ctx.text.prewarm();
         ctx.sync();
         ctx
     }
@@ -182,6 +269,7 @@ impl Ctx {
     /// Reads the textbook tree again and refreshes the cached downloaded sense index.
     pub fn reload(&mut self) {
         self.tree = tree::load(&self.root());
+        self.tree_rev = self.tree_rev.wrapping_add(1);
         self.index = SenseIndex::build(&self.tree);
         let mut chars = String::new();
         let mut stack: Vec<&Node> = self.tree.iter().collect();
@@ -260,6 +348,9 @@ impl Ctx {
         for (_, tex) in self.made.drain() {
             unsafe { ffi::UnloadTexture(tex) };
         }
+        for (_, (_, tex)) in self.photos.drain() {
+            unsafe { ffi::UnloadTexture(tex) };
+        }
     }
 
     /// The picture `key`, made by `make` the first time it is asked for.
@@ -270,6 +361,27 @@ impl Ctx {
         let pixels = make(self);
         let tex = canvas::upload(&pixels);
         self.made.insert(key, tex);
+        tex
+    }
+
+    /// A decoded word photo cached with LRU eviction so VRAM stays bounded.
+    pub fn photo(&mut self, key: String, make: impl FnOnce() -> wordbook::images::Pixels) -> Texture2D {
+        self.photo_tick = self.photo_tick.wrapping_add(1);
+        let tick = self.photo_tick;
+        if let Some((last, tex)) = self.photos.get_mut(&key) {
+            *last = tick;
+            return *tex;
+        }
+        if self.photos.len() >= PHOTO_CACHE_CAP {
+            if let Some(oldest) = self.photos.iter().min_by_key(|(_, (t, _))| *t).map(|(k, _)| k.clone()) {
+                if let Some((_, tex)) = self.photos.remove(&oldest) {
+                    unsafe { ffi::UnloadTexture(tex) };
+                }
+            }
+        }
+        let pixels = make();
+        let tex = canvas::upload(&pixels);
+        self.photos.insert(key, (tick, tex));
         tex
     }
 
@@ -341,7 +453,7 @@ pub struct App {
 
 impl App {
     pub fn new() -> App {
-        let ctx = Ctx::new(Canvas::now().scale());
+        let ctx = Ctx::new(Canvas::now().pixel_scale());
         let start = start::Start::new(&ctx);
         App { ctx, stack: vec![Box::new(start)] }
     }
@@ -351,8 +463,13 @@ impl App {
         let ctx = &mut self.ctx;
         ctx.dt = unsafe { ffi::GetFrameTime() }.min(0.1);
         ctx.time = unsafe { ffi::GetTime() };
+        if ctx.time - ctx.today_checked >= 1.0 {
+            ctx.today_checked = ctx.time;
+            ctx.today = wordbook::today();
+        }
         ctx.input.poll(ctx.dt, ctx.time);
         ctx.power_events = ctx.power.events();
+        #[cfg(target_os = "linux")]
         if ctx.time - ctx.tf2_checked > 5.0 {
             ctx.tf2_checked = ctx.time;
             let before = ctx.root();
@@ -420,11 +537,15 @@ impl App {
     }
 
     fn draw(&mut self, hold: Hold) {
+        let t0 = std::time::Instant::now();
+        canvas::profile_begin_frame();
         let ctx = &mut self.ctx;
         let c = Canvas::now();
-        if (ctx.px - c.scale()).abs() > 1e-3 {
-            ctx.px = c.scale();
+        let pixel_scale = c.pixel_scale();
+        if (ctx.px - pixel_scale).abs() > 1e-3 {
+            ctx.px = pixel_scale;
             ctx.text.resize(ctx.px);
+            ctx.text.prewarm();
             ctx.forget_images();
         }
         if let Some(top) = self.stack.last_mut() {
@@ -445,13 +566,16 @@ impl App {
                 widgets::toast(ctx, &c, &s);
             }
         }
+        let record = ctx.input.script_end().is_none_or(|end| ctx.time > end + 0.25);
+        canvas::profile_end_frame(record, t0.elapsed().as_secs_f64() * 1000.0);
         unsafe { ffi::EndDrawing() };
     }
 
     pub fn close(&mut self) {
-        self.ctx.sound.stop();
+        self.ctx.sound.shutdown();
         self.ctx.power.set(Hold::None);
         self.stack.clear();
+        self.ctx.forget_images();
     }
 }
 

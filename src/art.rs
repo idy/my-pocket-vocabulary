@@ -196,6 +196,48 @@ pub fn image_into(dst: &mut Pixels, image: &Pixels, area: Rect, radius: f32) {
     );
 }
 
+/// Cuts `px` in place to a rounded box of radius `radius`, blending any
+/// partially-transparent pixels over opaque background `bg` and touching only
+/// the four corner squares.
+pub fn clip_rounded_in_place(px: &mut Pixels, radius: f32, bg: [u8; 3]) {
+    let (w, h) = (px.width, px.height);
+    if w == 0 || h == 0 {
+        return;
+    }
+    // Composite any transparent source pixels over `bg` first only when needed.
+    for p in px.rgba.as_chunks_mut::<4>().0 {
+        let a = p[3] as u32;
+        if a < 255 {
+            let inv = 255 - a;
+            p[0] = ((p[0] as u32 * a + bg[0] as u32 * inv + 127) / 255) as u8;
+            p[1] = ((p[1] as u32 * a + bg[1] as u32 * inv + 127) / 255) as u8;
+            p[2] = ((p[2] as u32 * a + bg[2] as u32 * inv + 127) / 255) as u8;
+            p[3] = 255;
+        }
+    }
+    let r = radius.min(w as f32 * 0.5).min(h as f32 * 0.5).max(0.0);
+    let rc = (r.ceil() as u32 + 1).min(w).min(h);
+    if rc == 0 {
+        return;
+    }
+    let area = (0.0, 0.0, w as f32, h as f32);
+    let corners = [(0..rc, 0..rc), (w - rc..w, 0..rc), (0..rc, h - rc..h), (w - rc..w, h - rc..h)];
+    for (xs, ys) in corners {
+        for y in ys {
+            let fy = y as f32 + 0.5;
+            for x in xs.clone() {
+                let fx = x as f32 + 0.5;
+                let d = round_box(fx, fy, area, r);
+                let cov = (0.5 - d).clamp(0.0, 1.0);
+                if cov < 1.0 {
+                    let i = (y as usize * w as usize + x as usize) * 4;
+                    px.rgba[i + 3] = (cov * 255.0).round() as u8;
+                }
+            }
+        }
+    }
+}
+
 /// (px, py) turned `angle` degrees anticlockwise about the middle of `area`,
 /// to test against the box before it was turned clockwise.
 fn unturn(px: f32, py: f32, (x, y, w, h): Rect, angle: f32) -> (f32, f32) {

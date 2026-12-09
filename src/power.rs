@@ -60,6 +60,7 @@ impl Power {
         }
     }
 
+    #[cfg(unix)]
     fn path() -> String {
         std::env::var("GIZLET_POWER_SOCKET").unwrap_or_else(|_| SOCKET.to_string())
     }
@@ -122,6 +123,7 @@ impl Power {
     /// gizlet-power directly as the Launcher's Sleep does.
     pub fn sleep_now(&mut self) {
         if !self.send("sleep") {
+            #[cfg(target_os = "linux")]
             let _ = std::process::Command::new("systemctl")
                 .args(["kill", "--kill-whom=main", "--signal=SIGUSR1", "gizlet-power.service"])
                 .stdin(std::process::Stdio::null())

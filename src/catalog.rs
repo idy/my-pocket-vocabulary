@@ -215,7 +215,7 @@ fn resolve(base: &str, url: &str) -> String {
 
 /// A path inside the library, from the catalogue: plain names only.
 pub fn inside(path: &str) -> Option<PathBuf> {
-    path.split('/').all(|part| plain_name(part) && !part.starts_with('.')).then(|| PathBuf::from(path))
+    path.split('/').all(|part| plain_name(part) && !part.starts_with('.')).then(|| path.split('/').collect())
 }
 
 /// A file or folder name from the catalogue.
@@ -253,6 +253,8 @@ fn managed_path(root: &Path, rel: &Path) -> Result<PathBuf> {
 
 fn open(url: &str) -> Result<Box<dyn Read + Send>> {
     if let Some(path) = url.strip_prefix("file://") {
+        #[cfg(windows)]
+        let path = path.strip_prefix('/').filter(|p| p.as_bytes().get(1) == Some(&b':')).unwrap_or(path);
         return std::fs::File::open(path)
             .map(|f| Box::new(f) as Box<dyn Read + Send>)
             .map_err(|e| Failure::Network(e.to_string()));
@@ -312,8 +314,8 @@ fn download(url: &str, size: u64, sha256: &str, dest: &Path, progress: &dyn Fn(S
     let tmp = dest.with_file_name(format!(".{name}.part"));
     let mut from = open(url)?;
     let _ = fs::remove_file(&tmp);
-    let result =
-        copy_checked(&mut from, &tmp, size, sha256, progress).and_then(|()| fs::rename(&tmp, dest).map_err(broken));
+    let result = copy_checked(&mut from, &tmp, size, sha256, progress)
+        .and_then(|()| crate::replace_file(&tmp, dest).map_err(broken));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -327,7 +329,7 @@ fn write_if_changed(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("json.part");
     let _ = fs::remove_file(&tmp);
     fs::File::create_new(&tmp).and_then(|mut file| file.write_all(text.as_bytes())).map_err(broken)?;
-    std::fs::rename(tmp, path).map_err(broken)
+    crate::replace_file(&tmp, path).map_err(broken)
 }
 
 /// Syncs the catalogue at `url` into the library folder `root`, creating
@@ -883,7 +885,8 @@ pub mod tests {
             ]
         });
         std::fs::write(dir.join("pocket-dir.json"), catalog.to_string()).unwrap();
-        format!("file://{}", dir.join("pocket-dir.json").display())
+        let file = dir.join("pocket-dir.json").to_string_lossy().replace('\\', "/");
+        format!("file:///{}", file.trim_start_matches('/'))
     }
 
     #[test]
@@ -1018,7 +1021,7 @@ pub mod tests {
     fn resolves_urls_against_the_catalogue() {
         assert_eq!(resolve("https://x.dev/lingo/pocket-dir.json", "files/a.mp3"), "https://x.dev/lingo/files/a.mp3");
         assert_eq!(resolve("https://x.dev/pocket-dir.json", "https://cdn/x"), "https://cdn/x");
-        assert_eq!(inside("zh/cn"), Some(PathBuf::from("zh/cn")));
+        assert_eq!(inside("zh/cn"), Some(PathBuf::from("zh").join("cn")));
         for bad in ["", "/etc", "a/../b", "a/.hidden", "./a"] {
             assert_eq!(inside(bad), None, "{bad}");
         }

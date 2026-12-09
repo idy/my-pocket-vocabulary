@@ -12,7 +12,7 @@ case "$mode" in
     build) exec cargo build --locked "$@" ;;
     test)
         cargo test --locked --no-default-features "$@"
-        exec cargo build --locked "$@"
+        exec cargo test --locked --bin wordbook "$@"
         ;;
     package) exec sh scripts/package.sh "$@" ;;
     *)
