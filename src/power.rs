@@ -60,6 +60,7 @@ impl Power {
         }
     }
 
+    #[cfg(unix)]
     fn path() -> String {
         std::env::var("GIZLET_POWER_SOCKET").unwrap_or_else(|_| SOCKET.to_string())
     }
