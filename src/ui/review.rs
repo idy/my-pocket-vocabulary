@@ -92,19 +92,20 @@ impl Review {
     }
 
     fn draw_done(&self, ctx: &mut Ctx, c: &Canvas) {
-        c.text_mid(&ctx.text, Face::Title, t("review_title"), 24.0, 30.0, 21.0, cv::INK);
+        let (cl, _) = c.content_x(920.0);
         c.circle(cv::W / 2.0, 150.0, 48.0, cv::GREEN_DARK);
         c.circle(cv::W / 2.0, 144.0, 48.0, cv::GREEN);
         widgets::check(c, cv::W / 2.0, 144.0, 52.0, cv::WHITE);
+        let x = (cv::W - 170.0) / 2.0;
+        widgets::block(c, x, 346.0, 170.0, 58.0, 18.0, cv::GREEN, cv::GREEN_DARK, 5.0);
+        c.text_mid(&ctx.text, Face::Title, t("review_title"), cl + 24.0, 30.0, 21.0, cv::INK);
         c.text_center(&ctx.text, Face::Title, t("no_due"), cv::W / 2.0, 242.0, 30.0, cv::INK);
-        let tomorrow = ctx.index.due_on(&ctx.progress, wordbook::today() + 1);
+        let tomorrow = ctx.index.due_on(&ctx.progress, ctx.today + 1);
         let mut line = fill("n_tomorrow", &[&tomorrow]);
         if self.cleared > 0 {
             line = format!("{line} · {}", fill("cleared_count", &[&self.cleared]));
         }
         c.text_center(&ctx.text, Face::Bold, &line, cv::W / 2.0, 284.0, 17.0, cv::SOFT);
-        let x = (cv::W - 170.0) / 2.0;
-        widgets::block(c, x, 346.0, 170.0, 58.0, 18.0, cv::GREEN, cv::GREEN_DARK, 5.0);
         c.text_center(&ctx.text, Face::Title, t("back_home"), x + 85.0, 375.0, 20.0, cv::WHITE);
         widgets::hints(ctx, c, &[("A", t("back")), ("B", t("back"))], false);
     }

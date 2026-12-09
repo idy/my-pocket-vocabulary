@@ -4,10 +4,15 @@ use super::canvas::{Canvas, Target};
 
 /// How far away the carousel is seen from, for its perspective.
 const DISTANCE: f32 = 900.0;
-/// A card 0, 1, 2 and 3 places from the front: how far aside it is, its
+/// A card 0, 1, 2, 3 and 4 places from the front: how far aside it is, its
 /// scale, how far it is turned and how much it shows.
-const PLACES: [(f32, f32, f32, f32); 4] =
-    [(0.0, 1.0, 0.0, 1.0), (150.0, 0.72, 38.0, 0.8), (250.0, 0.72, 38.0, 0.8), (330.0, 0.72, 38.0, 0.0)];
+const PLACES: [(f32, f32, f32, f32); 5] = [
+    (0.0, 1.0, 0.0, 1.0),
+    (150.0, 0.72, 38.0, 0.8),
+    (250.0, 0.72, 38.0, 0.8),
+    (345.0, 0.68, 40.0, 0.65),
+    (435.0, 0.68, 40.0, 0.0),
+];
 /// A value pulled toward `target` by a damped spring.
 struct Spring {
     value: f32,
@@ -37,11 +42,13 @@ impl Spring {
 
 /// Where a card `d` places from the front is drawn: its offset from the
 /// middle, scale, turn in degrees and opacity.
-fn place(d: f32) -> (f32, f32, f32, f32) {
-    let a = d.abs().min(3.0);
-    let i = (a.floor() as usize).min(2);
+fn place(d: f32, reach: f32) -> (f32, f32, f32, f32) {
+    let max_idx = if reach > 3.2 { 3usize } else { 2usize };
+    let a = d.abs().min((max_idx + 1) as f32);
+    let i = (a.floor() as usize).min(max_idx);
     let f = a - i as f32;
-    let (p, q) = (PLACES[i], PLACES[i + 1]);
+    let p = PLACES[i];
+    let q = if i == max_idx { (PLACES[i + 1].0, PLACES[i + 1].1, PLACES[i + 1].2, 0.0) } else { PLACES[i + 1] };
     let l = |a: f32, b: f32| a + (b - a) * f;
     let side = if d < 0.0 { -1.0 } else { 1.0 };
     (l(p.0, q.0) * side, l(p.1, q.1), -l(p.2, q.2) * side, l(p.3, q.3))
@@ -107,14 +114,16 @@ impl Shelf {
         self.age = 1.0;
     }
 
-    pub fn prepare(&mut self, count: usize) {
+    pub fn prepare(&mut self, count: usize, view_w: f32) {
+        let reach = if view_w >= 780.0 { 3.95 } else { 2.95 };
         self.visible.clear();
-        self.visible.extend((0..count).map(|i| (i, i as f32 - self.pos.value)).filter(|(_, d)| d.abs() < 2.95));
+        self.visible.extend((0..count).map(|i| (i, i as f32 - self.pos.value)).filter(|(_, d)| d.abs() < reach));
         self.visible.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
     }
 
     pub fn draw(&self, c: &Canvas, face: &Target, d: f32, (cx, cy): (f32, f32), (w, h): (f32, f32), spacing: f32) {
-        let (dx, scale, turn, alpha) = place(d);
+        let reach = if c.view_w() >= 780.0 { 3.95 } else { 2.95 };
+        let (dx, scale, turn, alpha) = place(d, reach);
         let near = (1.0 - d.abs()).max(0.0);
         let scale = scale * (0.86 + 0.14 * ease_out_back(self.age / 0.4));
         let fade = 1.0 - (1.0 - (self.age / 0.25).clamp(0.0, 1.0)).powi(3);

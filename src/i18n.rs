@@ -199,6 +199,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Add a printer in Settings → Printers, or press A to save PDF",
         "未添加打印机，请在系统设置 → 打印机中添加；按 A 可保存 PDF",
     ),
+    ("printer_desktop", "Save as PDF", "导出 PDF"),
+    (
+        "printer_desktop_hint",
+        "Press A to save a Portrait A4 PDF into worksheets/ for printing",
+        "按 A 生成竖版 A4 默写单 PDF 到 worksheets/，可直接打印",
+    ),
     ("print_cta", "Press A to print (A4 · {} p.)", "按 A 开始打印（竖版 A4 · {} 页）"),
     ("print_save_cta", "Press A to save PDF (A4 · {} p.)", "按 A 保存 PDF（竖版 A4 · {} 页）"),
     ("print_submitting", "Submitting print job…", "正在发送打印任务…"),

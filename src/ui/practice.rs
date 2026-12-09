@@ -263,103 +263,94 @@ impl SpellSession {
         else {
             return;
         };
+        let (cl, cr) = c.content_x(920.0);
         let item = self.items[k].clone();
         let word = &item.word;
         let (pos, total) = self.round.progress();
         let done = pos + usize::from(self.right_at.is_some() && !self.round.over());
-        let tw = c.text_mid(&ctx.text, Face::Title, &self.title, 24.0, 31.0, 22.0, cv::INK);
-        let bar_x = (24.0 + tw + 14.0).max(104.0);
-        let right_edge = if let Some(pill) = &self.scope_pill {
+        let tw = ctx.text.measure(Face::Title, &self.title, 22.0);
+        let bar_x = (cl + 24.0 + tw + 14.0).max(cl + 104.0);
+        let pill_info = self.scope_pill.as_ref().map(|pill| {
             let text = ctx.text.fit(Face::Bold, pill, 12.5, 190.0);
             let pw = ctx.text.measure(Face::Bold, &text, 12.5) + 22.0;
-            let px = 616.0 - pw;
-            c.fill(px, 16.0, pw, 28.0, 14.0, alpha(self.accent, 0.14));
-            c.text_center(&ctx.text, Face::Bold, &text, px + pw / 2.0, 30.0, 12.5, self.accent_dark);
-            px - 10.0
-        } else {
-            616.0
-        };
+            let px = cr - 24.0 - pw;
+            (text, pw, px)
+        });
+        let right_edge = pill_info.as_ref().map_or(cr - 24.0, |(_, _, px)| px - 10.0);
         let count = format!("{} / {total}", (pos + 1).min(total));
-        let count_left = c.text_right(&ctx.text, Face::Bold, &count, right_edge, 31.0, 15.0, cv::MUTED);
+        let count_left = right_edge - ctx.text.measure(Face::Bold, &count, 15.0);
         let bar_w = (count_left - 12.0 - bar_x).max(60.0);
-        widgets::bar(c, bar_x, 24.0, bar_w, 13.0, done as f32 / total.max(1) as f32, self.accent);
 
-        // The prompt: picture, meaning, optional memory box indicator, and speaker.
+        // Prompt geometry.
         let meaning = if self.chinese { blank(&word.meaning, &word.word) } else { word.meaning.clone() };
         let size = widgets::fit_size(&ctx.text, Face::Title, &meaning, 30.0, 18.0, 340.0);
         let min_block = if self.show_boxes { 230.0 } else { 150.0 };
         let mw = ctx.text.measure(Face::Title, &meaning, size).max(min_block);
         let x0 = ((cv::W - (128.0 + 22.0 + mw)) / 2.0).max(36.0);
-        let right_max = (cv::W - 24.0 - (x0 + 150.0)).max(140.0);
-        c.fill(x0 - 2.0, 66.0, 132.0, 132.0, 24.0, cv::LINE);
-        widgets::picture(ctx, c, word.image.as_deref(), x0, 68.0, 128.0, 128.0, 22.0);
+        let right_max = ((cr - 24.0) - (x0 + 150.0)).max(160.0);
         let meaning_y = if self.show_boxes && !self.chinese { 98.0 } else { 108.0 };
-        c.text_mid(&ctx.text, Face::Title, &meaning, x0 + 150.0, meaning_y, size, cv::INK);
-        if self.chinese && !word.example.is_empty() {
-            let ex = ctx.text.fit(Face::Bold, &blank(&word.example, &word.word), 16.0, right_max);
-            c.text_mid(&ctx.text, Face::Bold, &ex, x0 + 150.0, 136.0, 16.0, cv::MUTED);
-        } else if self.show_boxes {
-            if let Some(st) = ctx.progress.memory_state(&word.id) {
-                let box_lbl = fill("box_n", &[&st.box_idx]);
-                let sub = match &item.unit_caption {
-                    Some(u) => format!("{box_lbl} · {u}"),
-                    None => box_lbl,
-                };
-                let sub = ctx.text.fit(Face::Bold, &sub, 13.5, right_max);
-                c.text_mid(&ctx.text, Face::Bold, &sub, x0 + 150.0, 127.0, 13.5, cv::MUTED);
-                widgets::box_dots(c, x0 + 150.0 + 65.0, 143.0, st.box_idx, st.is_mistake());
-            }
-        }
         let sp_y = if self.show_boxes && !self.chinese { 176.0 } else { 172.0 };
-        c.circle(x0 + 171.0, sp_y, 19.0, cv::rgb(0xfef3c7));
-        widgets::speaker(c, x0 + 171.0, sp_y, 22.0, cv::rgb(0xb45309), ctx.time, ctx.sound.busy());
+        let mem_state = if self.show_boxes && !self.chinese { ctx.progress.memory_state(&word.id) } else { None };
 
-        // The slots.
-        let spelling = self.spelling.clone().unwrap_or_else(|| Spelling::new(&word.word, self.chinese));
+        // Slot geometry.
+        let spelling = self.spelling.as_ref().unwrap();
         let n = spelling.chars.len();
         let slot = ((600.0 - (n as f32 - 1.0) * 6.0) / n as f32).clamp(14.0, 50.0);
         let gap_w = |i: usize| if spelling.chars[i] == ' ' { 16.0 } else { slot };
         let total_w: f32 = (0..n).map(gap_w).sum::<f32>() + (n as f32 - 1.0) * 6.0;
-        let mut x = (cv::W - total_w) / 2.0;
+        let slot_x0 = (cv::W - total_w) / 2.0;
         let fs = slot * if self.chinese { 0.72 } else { 0.62 };
         let won = self.right_at.is_some();
+
+        // Keyboard geometry.
+        let keys = self.keys.len();
+        let cols = columns(keys);
+        let rows = keys.div_ceil(cols);
+        let kw = if cols == 5 { 100.0 } else { 86.0 };
+        let kh = if rows <= 2 { 58.0 } else { 42.0 };
+        let grid_w = cols as f32 * kw + (cols as f32 - 1.0) * 10.0;
+        let ky = if rows <= 2 { 296.0 } else { 288.0 };
+        let key_font = if rows <= 2 { 30.0 } else { 24.0 } * if self.chinese { 1.05 } else { 1.0 };
+
+        // ---- Pass 1: ALL shapes in one ShapeAtlas RL_QUADS batch ----
+        widgets::bar(c, bar_x, 24.0, bar_w, 13.0, done as f32 / total.max(1) as f32, self.accent);
+        if let Some((_, pw, px)) = &pill_info {
+            c.fill(*px, 16.0, *pw, 28.0, 14.0, alpha(self.accent, 0.14));
+        }
+        c.fill(x0 - 2.0, 66.0, 132.0, 132.0, 24.0, cv::LINE);
+        if let Some(st) = mem_state {
+            widgets::box_dots(c, x0 + 150.0 + 65.0, 143.0, st.box_idx, st.is_mistake());
+        }
+        c.circle(x0 + 171.0, sp_y, 19.0, cv::rgb(0xfef3c7));
+        widgets::speaker(c, x0 + 171.0, sp_y, 22.0, cv::rgb(0xb45309), ctx.time, ctx.sound.busy());
+
+        // Slot frames.
+        let mut sx_cur = slot_x0;
         for i in 0..n {
             let w = gap_w(i);
-            let ch = spelling.chars[i].to_string();
-            if spelling.chars[i] == ' ' {
-                x += w + 6.0;
-                continue;
+            if spelling.chars[i] != ' ' && spelling.typed(i) {
+                let popping = self
+                    .filled_at
+                    .filter(|(idx, at)| *idx == i && ctx.time - at < 0.25)
+                    .map(|(_, at)| widgets::pop(((ctx.time - at) / 0.25) as f32));
+                let grow = popping.unwrap_or(1.0);
+                let (sw, sh) = (w * grow, 58.0 * grow);
+                let (sx, sy) = (sx_cur + (w - sw) / 2.0, 211.0 + (58.0 - sh) / 2.0);
+                let current = !won && spelling.at() == Some(i);
+                let (rim, fill) = if won {
+                    (cv::GREEN, cv::GREEN_SOFT)
+                } else if current {
+                    (self.accent, cv::WHITE)
+                } else {
+                    (cv::LINE, cv::WHITE)
+                };
+                if current {
+                    c.fill(sx - 4.0, sy - 4.0, sw + 8.0, sh + 8.0, 15.0, alpha(self.accent, 0.22));
+                }
+                c.fill(sx, sy, sw, sh, 12.0, rim);
+                c.fill(sx + 3.0, sy + 3.0, sw - 6.0, sh - 6.0, 9.0, fill);
             }
-            if !spelling.typed(i) {
-                c.text_center(&ctx.text, Face::Title, &ch, x + w / 2.0, 240.0, fs, cv::INK);
-                x += w + 6.0;
-                continue;
-            }
-            let popping = self
-                .filled_at
-                .filter(|(k, at)| *k == i && ctx.time - at < 0.25)
-                .map(|(_, at)| widgets::pop(((ctx.time - at) / 0.25) as f32));
-            let grow = popping.unwrap_or(1.0);
-            let (sw, sh) = (w * grow, 58.0 * grow);
-            let (sx, sy) = (x + (w - sw) / 2.0, 211.0 + (58.0 - sh) / 2.0);
-            let current = !won && spelling.at() == Some(i);
-            let (rim, fill) = if won {
-                (cv::GREEN, cv::GREEN_SOFT)
-            } else if current {
-                (self.accent, cv::WHITE)
-            } else {
-                (cv::LINE, cv::WHITE)
-            };
-            if current {
-                c.fill(sx - 4.0, sy - 4.0, sw + 8.0, sh + 8.0, 15.0, alpha(self.accent, 0.22));
-            }
-            c.fill(sx, sy, sw, sh, 12.0, rim);
-            c.fill(sx + 3.0, sy + 3.0, sw - 6.0, sh - 6.0, 9.0, fill);
-            if spelling.filled[i] {
-                let ink = if won { cv::GREEN_DARK } else { self.accent_dark };
-                c.text_center(&ctx.text, Face::Title, &ch, x + w / 2.0, 240.0, fs * grow, ink);
-            }
-            x += w + 6.0;
+            sx_cur += w + 6.0;
         }
         if let Some(at) = self.right_at {
             let t = ((ctx.time - at) / 1.0) as f32;
@@ -371,16 +362,8 @@ impl SpellSession {
             }
         }
 
-        // The keyboard.
-        let keys = self.keys.len();
-        let cols = columns(keys);
-        let rows = keys.div_ceil(cols);
-        let kw = if cols == 5 { 100.0 } else { 86.0 };
-        let kh = if rows <= 2 { 58.0 } else { 42.0 };
-        let grid_w = cols as f32 * kw + (cols as f32 - 1.0) * 10.0;
-        let ky = if rows <= 2 { 296.0 } else { 288.0 };
-        let font = if rows <= 2 { 30.0 } else { 24.0 } * if self.chinese { 1.05 } else { 1.0 };
-        for (k, key) in self.keys.iter().enumerate() {
+        // Keyboard key backgrounds (all 10–12 keys in one ShapeAtlas pass).
+        for k in 0..keys {
             let (col, row) = (k % cols, k / cols);
             let x = (cv::W - grid_w) / 2.0 + col as f32 * (kw + 10.0);
             let mut y = ky + row as f32 * (kh + 10.0);
@@ -393,13 +376,10 @@ impl SpellSession {
                 y -= 2.0;
             }
             let x = x + shake;
-            let label = key.to_string();
             if wrong.is_some() {
                 widgets::block(c, x, y, kw, kh, 16.0, cv::CORAL, cv::CORAL_DARK, 5.0);
-                c.text_center(&ctx.text, Face::Title, &label, x + kw / 2.0, y + kh / 2.0, font, cv::WHITE);
             } else if focused {
                 widgets::block(c, x, y, kw, kh, 16.0, self.accent, self.accent_dark, 5.0);
-                c.text_center(&ctx.text, Face::Title, &label, x + kw / 2.0, y + kh / 2.0, font, cv::WHITE);
             } else {
                 if self.hint == Some(k) {
                     let pulse = 0.5 + 0.5 * (ctx.time * 7.0).sin() as f32;
@@ -413,11 +393,75 @@ impl SpellSession {
                     );
                 }
                 widgets::card(c, x, y, kw, kh, 16.0, false);
-                c.text_center(&ctx.text, Face::Title, &label, x + kw / 2.0, y + kh / 2.0, font, cv::INK);
             }
         }
+
+        // ---- Pass 2: word illustration texture ----
+        widgets::picture(ctx, c, word.image.as_deref(), x0, 68.0, 128.0, 128.0, 22.0);
+
+        // ---- Pass 3: ALL text in FontAtlas ----
+        c.text_mid(&ctx.text, Face::Title, &self.title, cl + 24.0, 31.0, 22.0, cv::INK);
+        if let Some((text, pw, px)) = &pill_info {
+            c.text_center(&ctx.text, Face::Bold, text, px + pw / 2.0, 30.0, 12.5, self.accent_dark);
+        }
+        c.text_right(&ctx.text, Face::Bold, &count, right_edge, 31.0, 15.0, cv::MUTED);
+        c.text_mid(&ctx.text, Face::Title, &meaning, x0 + 150.0, meaning_y, size, cv::INK);
+        if self.chinese && !word.example.is_empty() {
+            let ex = ctx.text.fit(Face::Bold, &blank(&word.example, &word.word), 16.0, right_max);
+            c.text_mid(&ctx.text, Face::Bold, &ex, x0 + 150.0, 136.0, 16.0, cv::MUTED);
+        } else if let Some(st) = mem_state {
+            let box_lbl = fill("box_n", &[&st.box_idx]);
+            let sub = match &item.unit_caption {
+                Some(u) => format!("{box_lbl} · {u}"),
+                None => box_lbl,
+            };
+            let sub = ctx.text.fit(Face::Bold, &sub, 13.5, right_max);
+            c.text_mid(&ctx.text, Face::Bold, &sub, x0 + 150.0, 127.0, 13.5, cv::MUTED);
+        }
+
+        // Slot letters.
+        let mut buf = [0u8; 4];
+        let mut sx_cur = slot_x0;
+        for i in 0..n {
+            let w = gap_w(i);
+            let ch = spelling.chars[i].encode_utf8(&mut buf);
+            if spelling.chars[i] != ' ' {
+                if !spelling.typed(i) {
+                    c.text_center(&ctx.text, Face::Title, ch, sx_cur + w / 2.0, 240.0, fs, cv::INK);
+                } else if spelling.filled[i] {
+                    let popping = self
+                        .filled_at
+                        .filter(|(idx, at)| *idx == i && ctx.time - at < 0.25)
+                        .map(|(_, at)| widgets::pop(((ctx.time - at) / 0.25) as f32));
+                    let grow = popping.unwrap_or(1.0);
+                    let ink = if won { cv::GREEN_DARK } else { self.accent_dark };
+                    c.text_center(&ctx.text, Face::Title, ch, sx_cur + w / 2.0, 240.0, fs * grow, ink);
+                }
+            }
+            sx_cur += w + 6.0;
+        }
+
+        // Keyboard key labels.
+        for (k, key) in self.keys.iter().enumerate() {
+            let (col, row) = (k % cols, k / cols);
+            let x = (cv::W - grid_w) / 2.0 + col as f32 * (kw + 10.0);
+            let mut y = ky + row as f32 * (kh + 10.0);
+            let wrong = self.wrong.filter(|(w, _)| *w == k);
+            let shake = wrong.map_or(0.0, |(_, at)| {
+                ((ctx.time - at) * 60.0).sin() as f32 * 6.0 * (1.0 - ((ctx.time - at) / FLASH) as f32).max(0.0)
+            });
+            let focused = k == self.focus && !won;
+            if focused {
+                y -= 2.0;
+            }
+            let x = x + shake;
+            let ink = if wrong.is_some() || focused { cv::WHITE } else { cv::INK };
+            let label = key.encode_utf8(&mut buf);
+            c.text_center(&ctx.text, Face::Title, label, x + kw / 2.0, y + kh / 2.0, key_font, ink);
+        }
+
         let mut hints: Vec<(&str, &str)> =
-            vec![("A", t("press")), ("←→", t("move")), ("X", t("hint")), ("Y", t("hear_again"))];
+            vec![("A", t("press")), ("↑↓←→", t("move")), ("X", t("hint")), ("Y", t("hear_again"))];
         if self.allow_scope_switch {
             hints.push(("L/R", t("scope")));
         }
@@ -428,6 +472,12 @@ impl SpellSession {
     fn draw_result(&mut self, ctx: &mut Ctx, c: &Canvas, restart_label: &str, back_label: &str) {
         let stars = self.round.stars();
         let since = (ctx.time - self.result_at) as f32;
+        let mut slipped: Vec<String> = self.round.slipped.iter().map(|&k| self.items[k].word.word.clone()).collect();
+        slipped.dedup();
+        let widths: Vec<f32> = slipped.iter().take(6).map(|w| ctx.text.measure(Face::Bold, w, 16.0) + 24.0).collect();
+        let by = 356.0;
+
+        // Pass 1: stars + slipped pill backgrounds + buttons + confetti in ShapeAtlas.
         for s in 0..3 {
             let cx = cv::W / 2.0 - 90.0 + s as f32 * 90.0;
             let on = (s as u32) < stars;
@@ -439,6 +489,31 @@ impl SpellSession {
                 widgets::star(c, cx, 112.0, 42.0, cv::LINE);
             }
         }
+        let chip_start = if !widths.is_empty() {
+            let total: f32 = widths.iter().sum::<f32>() + 8.0 * (widths.len() as f32 - 1.0);
+            let start = (cv::W - total.min(600.0)) / 2.0;
+            let mut x = start;
+            for w in &widths {
+                c.fill(x, 278.0, *w, 30.0, 12.0, cv::CORAL_SOFT);
+                x += w + 8.0;
+            }
+            start
+        } else {
+            0.0
+        };
+        for k in 0..2 {
+            let x = cv::W / 2.0 - 179.0 + k as f32 * 188.0;
+            if k == self.choice {
+                widgets::block(c, x, by, 170.0, 58.0, 18.0, self.accent, self.accent_dark, 5.0);
+            } else {
+                widgets::card(c, x, by, 170.0, 58.0, 18.0, false);
+            }
+        }
+        if stars == 3 {
+            widgets::confetti(c, since);
+        }
+
+        // Pass 2: all text in FontAtlas.
         let title = match stars {
             3 => t("result_3"),
             2 => t("result_2"),
@@ -452,41 +527,23 @@ impl SpellSession {
             right
         };
         c.text_center(&ctx.text, Face::Bold, &summary, cv::W / 2.0, 230.0, 18.0, cv::SOFT);
-
-        let mut slipped: Vec<String> = self.round.slipped.iter().map(|&k| self.items[k].word.word.clone()).collect();
-        slipped.dedup();
         if !slipped.is_empty() {
             c.text_center(&ctx.text, Face::Bold, t("to_practise"), cv::W / 2.0, 264.0, 14.0, cv::MUTED);
-            let widths: Vec<f32> =
-                slipped.iter().take(6).map(|w| ctx.text.measure(Face::Bold, w, 16.0) + 24.0).collect();
-            let total: f32 = widths.iter().sum::<f32>() + 8.0 * (widths.len() as f32 - 1.0);
-            let mut x = (cv::W - total.min(600.0)) / 2.0;
+            let mut x = chip_start;
             for (w, word) in widths.iter().zip(slipped.iter()) {
-                c.fill(x, 278.0, *w, 30.0, 12.0, cv::CORAL_SOFT);
                 c.text_center(&ctx.text, Face::Bold, word, x + w / 2.0, 293.0, 16.0, cv::CORAL_DARK);
                 x += w + 8.0;
             }
-            // Words missed at their first try are due again today.
             if self.mode == "practice" {
                 let added = fill("to_review_today", &[&self.round.slipped.len()]);
                 let added = ctx.text.fit(Face::Bold, &added, 14.5, 600.0);
                 c.text_center(&ctx.text, Face::Bold, &added, cv::W / 2.0, 326.0, 14.5, cv::rgb(0xd97706));
             }
         }
-        let by = 356.0;
         for (k, label) in [restart_label, back_label].iter().enumerate() {
             let x = cv::W / 2.0 - 179.0 + k as f32 * 188.0;
-            let focused = k == self.choice;
-            if focused {
-                widgets::block(c, x, by, 170.0, 58.0, 18.0, self.accent, self.accent_dark, 5.0);
-            } else {
-                widgets::card(c, x, by, 170.0, 58.0, 18.0, false);
-            }
-            let ink = if focused { cv::WHITE } else { cv::INK };
+            let ink = if k == self.choice { cv::WHITE } else { cv::INK };
             c.text_center(&ctx.text, Face::Title, label, x + 85.0, by + 29.0, 21.0, ink);
-        }
-        if stars == 3 {
-            widgets::confetti(c, since);
         }
         widgets::hints(ctx, c, &[("A", t("ok")), ("←→", t("choose")), ("B", t("back"))], false);
     }

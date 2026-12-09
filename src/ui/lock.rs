@@ -93,7 +93,7 @@ impl Lock {
         if !self.locked {
             return;
         }
-        c.fill(0.0, 0.0, cv::W, cv::H, 0.0, cv::BLACK);
+        c.fill(c.left(), c.top(), c.view_w(), c.view_h(), 0.0, cv::BLACK);
         if self.dark() {
             return;
         }

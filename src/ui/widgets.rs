@@ -56,17 +56,20 @@ pub fn level_bar(c: &Canvas, (x, y, w, h): (f32, f32, f32, f32), counts: &LevelC
         }
         return;
     }
-    let parts: Vec<(Color, usize)> = Level::SHOWN
-        .iter()
-        .map(|l| {
+    let mut parts = [(cv::CLEAR, 0usize); 4];
+    let mut count = 0usize;
+    for l in Level::SHOWN {
+        let n = counts.get(l);
+        if n > 0 {
             let color = match on {
-                Some(bg) if *l == Level::New => cv::lighter(bg, 0.55),
-                _ => level_color(*l),
+                Some(bg) if l == Level::New => cv::lighter(bg, 0.55),
+                _ => level_color(l),
             };
-            (color, counts.get(*l))
-        })
-        .filter(|(_, n)| *n > 0)
-        .collect();
+            parts[count] = (color, n);
+            count += 1;
+        }
+    }
+    let parts = &parts[..count];
     let gap = 2.0;
     let room = w - gap * (parts.len() as f32 - 1.0);
     // Every part at least `least` long; the rest shared by count.
@@ -88,8 +91,8 @@ pub fn level_bar(c: &Canvas, (x, y, w, h): (f32, f32, f32, f32), counts: &LevelC
 }
 
 /// A ring `width` wide in the level's colour round a picture's box.
-pub fn level_ring(ctx: &mut Ctx, c: &Canvas, (x, y, w, h): (f32, f32, f32, f32), r: f32, width: f32, level: Level) {
-    round(ctx, c, x - width, y - width, w + 2.0 * width, h + 2.0 * width, r + width, level_color(level));
+pub fn level_ring(_ctx: &mut Ctx, c: &Canvas, (x, y, w, h): (f32, f32, f32, f32), r: f32, width: f32, level: Level) {
+    c.fill(x - width, y - width, w + 2.0 * width, h + 2.0 * width, r + width, level_color(level));
 }
 
 /// Grows past 1 and settles, for things popping in.
@@ -124,17 +127,8 @@ pub fn outlined(c: &Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, fill: Color,
     c.fill(x + 2.0, y + 2.0, w - 4.0, h - 4.0, (r - 2.0).max(0.0), fill);
 }
 
-/// A button glyph, centered on `cy`; returns its width.
-pub fn glyph(ctx: &Ctx, c: &Canvas, letter: &str, x: f32, cy: f32) -> f32 {
-    glyph_on(ctx, c, letter, x, cy, false)
-}
-
-fn glyph_on(ctx: &Ctx, c: &Canvas, letter: &str, x: f32, cy: f32, on_color: bool) -> f32 {
-    glyph_drawn(ctx, c, letter, x, cy, on_color, false)
-}
-
-fn glyph_drawn(ctx: &Ctx, c: &Canvas, letter: &str, x: f32, cy: f32, on_color: bool, off: bool) -> f32 {
-    let (bg, ink, round) = match letter {
+fn glyph_style(letter: &str, on_color: bool, off: bool) -> (Color, Color, f32) {
+    match letter {
         _ if off => (cv::LINE, cv::WHITE, if letter.chars().count() == 1 { 12.0 } else { 8.0 }),
         "A" => (cv::GREEN, cv::WHITE, 12.0),
         "B" => (cv::CORAL, cv::WHITE, 12.0),
@@ -142,16 +136,25 @@ fn glyph_drawn(ctx: &Ctx, c: &Canvas, letter: &str, x: f32, cy: f32, on_color: b
         "Y" => (cv::YELLOW, rgb(0x5b4300), 12.0),
         _ if on_color => (alpha(cv::WHITE, 0.22), cv::WHITE, 8.0),
         _ => (cv::PURPLE_SOFT, cv::PURPLE_DARK, 8.0),
-    };
-    let size = 12.0;
-    let w = (ctx.text.measure(Face::Bold, letter, size) + 12.0).max(24.0);
+    }
+}
+
+fn glyph_width(ctx: &Ctx, letter: &str) -> f32 {
+    (ctx.text.measure(Face::Bold, letter, 12.0) + 12.0).max(24.0)
+}
+
+/// A button glyph, centered on `cy`; returns its width.
+pub fn glyph(ctx: &Ctx, c: &Canvas, letter: &str, x: f32, cy: f32) -> f32 {
+    let (bg, ink, round) = glyph_style(letter, false, false);
+    let w = glyph_width(ctx, letter);
     c.fill(x, cy - 12.0, w, 24.0, round, bg);
-    c.text_center(&ctx.text, Face::Bold, letter, x + w / 2.0, cy, size, ink);
+    c.text_center(&ctx.text, Face::Bold, letter, x + w / 2.0, cy, 12.0, ink);
     w
 }
 
 /// The bottom row of button hints, on white or, with `on_color`, over a
-/// coloured screen. Tightens spacing gracefully if many hints appear.
+/// coloured screen. Spans the full viewport width and batches shapes before
+/// text so the entire bar costs 2 draw calls.
 pub fn hints(ctx: &Ctx, c: &Canvas, items: &[(&str, &str)], on_color: bool) {
     hints_with_off(ctx, c, items, on_color, &[]);
 }
@@ -163,18 +166,20 @@ pub fn hints_off(ctx: &Ctx, c: &Canvas, items: &[(&str, &str)], off: &[&str]) {
 }
 
 fn hints_with_off(ctx: &Ctx, c: &Canvas, items: &[(&str, &str)], on_color: bool, off: &[&str]) {
+    let (vl, vw, vb) = (c.left(), c.view_w(), c.bottom());
+    let (cl, cr) = c.content_x(920.0);
+    let content_w = cr - cl;
     if on_color {
-        c.fill(0.0, HINT_Y, cv::W, 1.0, 0.0, alpha(cv::WHITE, 0.22));
+        c.fill(vl, HINT_Y, vw, 1.0, 0.0, alpha(cv::WHITE, 0.22));
     } else {
-        c.fill(0.0, HINT_Y, cv::W, cv::H - HINT_Y, 0.0, cv::WHITE);
-        c.fill(0.0, HINT_Y, cv::W, 1.0, 0.0, cv::LINE);
+        c.fill(vl, HINT_Y, vw, (vb - HINT_Y).max(cv::H - HINT_Y), 0.0, cv::WHITE);
+        c.fill(vl, HINT_Y, vw, 1.0, 0.0, cv::LINE);
     }
     let label = if on_color { alpha(cv::WHITE, 0.9) } else { cv::MUTED };
     let measure_row = |size: f32, gap: f32| -> f32 {
         let mut total = 0.0;
         for (idx, (letter, text)) in items.iter().enumerate() {
-            let gw = (ctx.text.measure(Face::Bold, letter, 12.0) + 12.0).max(24.0);
-            total += gw + 5.0 + ctx.text.measure(Face::Bold, text, size);
+            total += glyph_width(ctx, letter) + 5.0 + ctx.text.measure(Face::Bold, text, size);
             if idx + 1 < items.len() {
                 total += gap;
             }
@@ -182,20 +187,31 @@ fn hints_with_off(ctx: &Ctx, c: &Canvas, items: &[(&str, &str)], on_color: bool,
         total
     };
     let (mut size, mut gap) = (14.0, 20.0);
-    if measure_row(size, gap) > cv::W - 36.0 {
+    if measure_row(size, gap) > content_w - 36.0 {
         gap = 12.0;
     }
-    if measure_row(size, gap) > cv::W - 36.0 {
+    if measure_row(size, gap) > content_w - 36.0 {
         size = 13.0;
         gap = 10.0;
     }
-    let mut x = 18.0;
+
+    // Compute positions once, then draw Pass 1 (all badge pills in ShapeAtlas)
+    // followed by Pass 2 (all glyph letters + labels in FontAtlas).
     let cy = HINT_Y + 22.0;
-    for (letter, text) in items {
-        let dim = off.contains(letter);
-        x += glyph_drawn(ctx, c, letter, x, cy, on_color, dim) + 5.0;
-        let ink = if dim { alpha(label, 0.45) } else { label };
-        x += c.text_mid(&ctx.text, Face::Bold, text, x, cy, size, ink) + gap;
+    let mut layout: Vec<(f32, f32, &str, &str, Color, bool)> = Vec::with_capacity(items.len());
+    let mut x = cl + 18.0;
+    for &(letter, text) in items {
+        let dim = off.contains(&letter);
+        let (bg, ink, round) = glyph_style(letter, on_color, dim);
+        let gw = glyph_width(ctx, letter);
+        c.fill(x, cy - 12.0, gw, 24.0, round, bg);
+        layout.push((x, gw, letter, text, ink, dim));
+        x += gw + 5.0 + ctx.text.measure(Face::Bold, text, size) + gap;
+    }
+    for (gx, gw, letter, text, ink, dim) in layout {
+        c.text_center(&ctx.text, Face::Bold, letter, gx + gw / 2.0, cy, 12.0, ink);
+        let label_ink = if dim { alpha(label, 0.45) } else { label };
+        c.text_mid(&ctx.text, Face::Bold, text, gx + gw + 5.0, cy, size, label_ink);
     }
 }
 
@@ -213,21 +229,12 @@ pub fn bar(c: &Canvas, x: f32, y: f32, w: f32, h: f32, frac: f32, color: Color) 
 }
 
 pub fn star(c: &Canvas, cx: f32, cy: f32, r: f32, color: Color) {
-    let point = |k: i32, radius: f32| {
-        let a = (k as f32 * 36.0 - 90.0).to_radians();
-        (cx + radius * a.cos(), cy + radius * a.sin())
-    };
-    for k in 0..5 {
-        let (left, right) = (point(k * 2 - 1, r * 0.45), point(k * 2 + 1, r * 0.45));
-        c.triangle(left, point(k * 2, r), right, color);
-        c.triangle((cx, cy), left, right, color);
-    }
+    c.star(cx, cy, r, color);
 }
 
 pub fn check(c: &Canvas, cx: f32, cy: f32, s: f32, color: Color) {
     let w = s * 0.16;
-    c.line(cx - s * 0.32, cy, cx - s * 0.08, cy + s * 0.24, w, color);
-    c.line(cx - s * 0.08, cy + s * 0.24, cx + s * 0.34, cy - s * 0.24, w, color);
+    c.polyline(&[(cx - s * 0.32, cy), (cx - s * 0.08, cy + s * 0.24), (cx + s * 0.34, cy - s * 0.24)], w, color);
 }
 
 /// A play triangle.
@@ -251,12 +258,13 @@ fn noise(k: f32) -> f32 {
     ((k * 12.9898).sin() * 43_758.547).fract().abs()
 }
 
-/// Confetti falling for `t` seconds.
+/// Confetti falling for `t` seconds (4 vertices per piece, batched in ShapeAtlas).
 pub fn confetti(c: &Canvas, t: f32) {
     const COLORS: [Color; 5] = [cv::PURPLE, cv::YELLOW, cv::GREEN, cv::CORAL, cv::BLUE];
     if t > 3.2 {
         return;
     }
+    let (vl, vw) = (c.left(), c.view_w());
     for k in 0..60 {
         let k = k as f32 + 1.0;
         let start = noise(k) * 0.6;
@@ -264,12 +272,12 @@ pub fn confetti(c: &Canvas, t: f32) {
         if tt < 0.0 {
             continue;
         }
-        let x = noise(k + 0.3) * cv::W + (tt * 3.0 + k).sin() * 14.0;
-        let y = -20.0 + tt * (170.0 + 120.0 * noise(k + 0.7));
+        let x = vl + noise(k + 0.3) * vw + (tt * 3.0 + k).sin() * 14.0;
+        let y = c.top() - 20.0 + tt * (170.0 + 120.0 * noise(k + 0.7));
         let w = 7.0 + 4.0 * noise(k + 0.9);
         let h = 4.0 + 8.0 * (tt * 6.0 + k).cos().abs();
         let fade = (3.2 - t).clamp(0.0, 1.0);
-        c.fill(x, y, w, h, 2.0, alpha(COLORS[k as usize % 5], fade));
+        c.fill(x, y, w, h, 0.0, alpha(COLORS[k as usize % 5], fade));
     }
 }
 
@@ -286,6 +294,7 @@ pub fn fit_size(text: &Text, face: Face, s: &str, size: f32, min: f32, width: f3
 pub fn toast(ctx: &Ctx, c: &Canvas, s: &str) {
     let w = (ctx.text.measure(Face::Body, s, 16.0) + 40.0).min(600.0);
     let x = (cv::W - w) / 2.0;
+    c.shadow(x, 196.0, w, 44.0, 14.0, 6.0, 18.0, alpha(cv::INK, 0.2), true);
     c.fill(x, 196.0, w, 44.0, 14.0, cv::INK);
     let s = ctx.text.fit(Face::Body, s, 16.0, w - 40.0);
     c.text_center(&ctx.text, Face::Body, &s, cv::W / 2.0, 218.0, 16.0, cv::WHITE);
@@ -293,10 +302,11 @@ pub fn toast(ctx: &Ctx, c: &Canvas, s: &str) {
 
 pub fn volume(ctx: &Ctx, c: &Canvas, level: f32) {
     let (x, y, w) = (cv::W / 2.0 - 130.0, 20.0, 260.0);
+    c.shadow(x, y, w, 44.0, 22.0, 6.0, 18.0, alpha(cv::INK, 0.2), true);
     c.fill(x, y, w, 44.0, 22.0, cv::INK);
-    c.text_mid(&ctx.text, Face::Body, t("volume"), x + 18.0, y + 22.0, 15.0, cv::WHITE);
     c.fill(x + 80.0, y + 18.0, w - 130.0, 8.0, 4.0, alpha(cv::WHITE, 0.2));
     c.fill(x + 80.0, y + 18.0, ((w - 130.0) * level.clamp(0.0, 1.0)).max(8.0), 8.0, 4.0, cv::YELLOW);
+    c.text_mid(&ctx.text, Face::Body, t("volume"), x + 18.0, y + 22.0, 15.0, cv::WHITE);
     let n = format!("{}", (level * 100.0).round());
     c.text_right(&ctx.text, Face::Bold, &n, x + w - 16.0, y + 22.0, 15.0, cv::WHITE);
 }
@@ -465,7 +475,7 @@ pub fn draw_phonics_word(
         }
     }
 
-    // Draw smooth curved arc under each magic-e pair (vowel -> silent e).
+    // Draw smooth curved arc under each magic-e pair as one connected RL_QUADS ribbon.
     let arc_y = cy + size * 0.44;
     let sag = (size * 0.20).clamp(6.0, 10.0);
     let thick = (size * 0.055).clamp(1.8, 2.6);
@@ -473,22 +483,20 @@ pub fn draw_phonics_word(
         if let Some(&(_, x1)) = magic_es.iter().find(|(id, _)| *id == pid) {
             let xm = (x0 + x1) / 2.0;
             let yc = arc_y + sag * 2.0;
-            let steps = 8;
-            let mut prev = (x0, arc_y);
-            for k in 1..=steps {
-                let t = k as f32 / steps as f32;
+            const STEPS: usize = 8;
+            let mut pts = [(0.0f32, 0.0f32); STEPS + 1];
+            for (k, pt) in pts.iter_mut().enumerate() {
+                let t = k as f32 / STEPS as f32;
                 let u = 1.0 - t;
-                let px = u * u * x0 + 2.0 * u * t * xm + t * t * x1;
-                let py = u * u * arc_y + 2.0 * u * t * yc + t * t * arc_y;
-                c.line(prev.0, prev.1, px, py, thick, rgb(0xe11d48));
-                prev = (px, py);
+                *pt = (u * u * x0 + 2.0 * u * t * xm + t * t * x1, u * u * arc_y + 2.0 * u * t * yc + t * t * arc_y);
             }
+            c.polyline(&pts, thick, rgb(0xe11d48));
         }
     }
     size
 }
 
-/// Draws up to 3 compact phonics rule chips in a single row.
+/// Draws up to 3 compact phonics rule chips in a single row (shapes batched before text).
 pub fn draw_phonics_tags(
     ctx: &Ctx,
     c: &Canvas,
@@ -500,11 +508,11 @@ pub fn draw_phonics_tags(
     let font = 12.5;
     let h = 22.0;
     let gap = 6.0;
-    let mut labels: Vec<(String, f32)> = Vec::new();
+    let mut labels: Vec<(&str, f32)> = Vec::new();
     let mut total = 0.0;
     for tag in tags.iter().take(3) {
-        let s = tag.label().to_string();
-        let w = ctx.text.measure(Face::Bold, &s, font) + 16.0;
+        let s = tag.label();
+        let w = ctx.text.measure(Face::Bold, s, font) + 16.0;
         if !labels.is_empty() && total + gap + w > max_width {
             break;
         }
@@ -517,11 +525,18 @@ pub fn draw_phonics_tags(
     if labels.is_empty() {
         return;
     }
-    let mut cur_x = if centred { x - total / 2.0 } else { x };
+    let start_x = if centred { x - total / 2.0 } else { x };
+    // Pass 1: chip fills + borders in ShapeAtlas.
+    let mut cur_x = start_x;
+    for &(_, w) in &labels {
+        c.fill(cur_x, cy - h / 2.0, w, h, h / 2.0, cv::LINE);
+        c.fill(cur_x + 1.0, cy - h / 2.0 + 1.0, w - 2.0, h - 2.0, (h / 2.0 - 1.0).max(0.0), cv::SURFACE);
+        cur_x += w + gap;
+    }
+    // Pass 2: chip labels in FontAtlas.
+    let mut cur_x = start_x;
     for (s, w) in labels {
-        c.fill(cur_x, cy - h / 2.0, w, h, h / 2.0, cv::SURFACE);
-        c.outline(cur_x, cy - h / 2.0, w, h, h / 2.0, 1.0, cv::LINE);
-        c.text_center(&ctx.text, Face::Bold, &s, cur_x + w / 2.0, cy, font, cv::SOFT);
+        c.text_center(&ctx.text, Face::Bold, s, cur_x + w / 2.0, cy, font, cv::SOFT);
         cur_x += w + gap;
     }
 }
@@ -550,7 +565,8 @@ pub fn spinner(c: &Canvas, cx: f32, cy: f32, r: f32, color: Color, time: f64) {
 /// `text` in up to `max_lines` lines of `width`, with every occurrence of
 /// `word` in the second colour: the whole word in English, its characters in
 /// Chinese. The first line's middle is at `at.1`; lines are centred on
-/// `at.0`, or start there when `centred` is false.
+/// `at.0`, or start there when `centred` is false. Returns the number of lines
+/// drawn so callers can place translations right below.
 pub fn highlighted(
     ctx: &Ctx,
     c: &Canvas,
@@ -563,7 +579,7 @@ pub fn highlighted(
     colors: (Color, Color),
     max_lines: usize,
     centred: bool,
-) {
+) -> usize {
     let chars: Vec<char> = text.chars().collect();
     let mut lit = vec![false; chars.len()];
     if chinese {
@@ -631,21 +647,17 @@ pub fn highlighted(
             c.text_mid(&ctx.text, Face::Bold, ellipsis, x, cy, size, colors.0);
         }
     }
+    lines.len()
 }
 
-/// A rounded box with smooth edges in `color`.
-pub fn round(ctx: &mut Ctx, c: &Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
-    if color.a == 0 || w <= 0.0 || h <= 0.0 {
-        return;
-    }
-    let (pw, ph, pr) = (ctx.pixels(w), ctx.pixels(h), r * ctx.px);
-    let tex = ctx.made(format!("round:{pw}x{ph}:{pr:.1}"), |_| art::round(pw, ph, pr));
-    c.texture(&tex, x, y, w, h, color);
+/// A rounded box with smooth edges in `color` (batched through ShapeAtlas).
+pub fn round(_ctx: &mut Ctx, c: &Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
+    c.fill(x, y, w, h, r, color);
 }
 
-/// A smooth disc.
-pub fn disc(ctx: &mut Ctx, c: &Canvas, cx: f32, cy: f32, r: f32, color: Color) {
-    round(ctx, c, cx - r, cy - r, 2.0 * r, 2.0 * r, r, color);
+/// A smooth disc (4 vertices, batched through ShapeAtlas).
+pub fn disc(_ctx: &mut Ctx, c: &Canvas, cx: f32, cy: f32, r: f32, color: Color) {
+    c.circle(cx, cy, r, color);
 }
 
 /// A rounded box shaded as the prototype's cards: from `color` mixed with
@@ -668,9 +680,9 @@ pub fn shaded(
     c.texture(&tex, x, y, w, h, cv::WHITE);
 }
 
-/// A soft shadow under a `w`×`h` box, as CSS's `box-shadow: 0 drop blur`.
+/// A soft shadow under a `w`×`h` box, batched through ShapeAtlas (hollow 8-quad).
 pub fn soft_shadow(
-    ctx: &mut Ctx,
+    _ctx: &mut Ctx,
     c: &Canvas,
     (x, y, w, h): (f32, f32, f32, f32),
     r: f32,
@@ -678,30 +690,34 @@ pub fn soft_shadow(
     blur: f32,
     color: Color,
 ) {
-    let (pw, ph, pr, pb) = (ctx.pixels(w), ctx.pixels(h), r * ctx.px, blur * ctx.px);
-    let tex = ctx.made(format!("shadow:{pw}x{ph}:{pr:.1}:{pb:.1}"), |_| art::shadow(pw, ph, pr, pb));
-    let pad = art::shadow_pad(pb) as f32 / ctx.px;
-    c.texture(&tex, x - pad, y - pad + drop, w + 2.0 * pad, h + 2.0 * pad, color);
+    c.shadow(x, y, w, h, r, drop, blur, color, true);
 }
 
 /// A picture filling its box with rounded corners; the pale picture colour
-/// when there is none.
+/// when there is none. Uses fast direct cover scaling + corner-only rounding
+/// with an LRU texture cache so VRAM stays bounded.
 pub fn photo(ctx: &mut Ctx, c: &Canvas, path: Option<&std::path::Path>, (x, y, w, h): (f32, f32, f32, f32), r: f32) {
     let Some(path) = path else {
-        round(ctx, c, x, y, w, h, r, cv::PICTURE);
+        c.fill(x, y, w, h, r, cv::PICTURE);
         return;
     };
     let (pw, ph, pr) = (ctx.pixels(w), ctx.pixels(h), r * ctx.px);
-    let key = format!("photo:{}:{pw}x{ph}:{pr:.1}", path.display());
-    let tex = ctx.made(key, |_| {
-        let mut px = art::round(pw, ph, pr);
-        for v in px.rgba.chunks_mut(4) {
-            v[..3].copy_from_slice(&[cv::PICTURE.r, cv::PICTURE.g, cv::PICTURE.b]);
+    let key = format!("{}:{pw}x{ph}:{pr:.1}", path.display());
+    let tex = ctx.photo(key, || {
+        let bg = [cv::PICTURE.r, cv::PICTURE.g, cv::PICTURE.b];
+        match wordbook::images::load_cover(path, pw, ph) {
+            Ok(mut px) => {
+                art::clip_rounded_in_place(&mut px, pr, bg);
+                px
+            }
+            Err(_) => {
+                let mut px = art::round(pw, ph, pr);
+                for v in px.rgba.as_chunks_mut::<4>().0 {
+                    v[..3].copy_from_slice(&bg);
+                }
+                px
+            }
         }
-        if let Ok(image) = wordbook::images::load(path, (pw * 2, ph * 2)) {
-            art::image_into(&mut px, &image, (0.0, 0.0, pw as f32, ph as f32), pr);
-        }
-        px
     });
     c.texture(&tex, x, y, w, h, cv::WHITE);
 }

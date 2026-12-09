@@ -50,15 +50,16 @@ struct Current {
     words: usize,
 }
 
-/// What the tiles are drawn from, to know when to draw them again.
-type Stamp = (u64, i64, Counts, Vec<Tile>);
+/// Cheap revision stamp checked once per frame before rescanning progress/tree.
+type Stamp = (u64, u64, i64, Option<String>);
 
 pub struct Start {
     row: Shelf,
     // Only bake visible tiles, including their focus ring, before drawing the main frame.
-    faces: HashMap<usize, (bool, Target)>,
+    faces: HashMap<usize, (bool, u64, u64, Target)>,
     current: Option<Current>,
     counts: Counts,
+    mastered_total: usize,
     read_at: Option<Stamp>,
     /// The tiles as last laid out, to keep the chosen one when others appear.
     shown: Vec<Tile>,
@@ -79,11 +80,19 @@ impl Start {
         let tiles = Self::tiles(ctx);
         let counts = Self::counts(ctx);
         let focus = launch_focus(&tiles, &counts);
-        Start { row: Shelf::new(focus), faces: HashMap::new(), current: None, counts, read_at: None, shown: tiles }
+        Start {
+            row: Shelf::new(focus),
+            faces: HashMap::new(),
+            current: None,
+            counts,
+            mastered_total: ctx.progress.mastered_count(),
+            read_at: None,
+            shown: tiles,
+        }
     }
 
     fn counts(ctx: &Ctx) -> Counts {
-        let today = wordbook::today();
+        let today = ctx.today;
         Counts {
             due: ctx.index.due_count(&ctx.progress, today),
             tomorrow: ctx.index.due_on(&ctx.progress, today + 1),
@@ -92,7 +101,7 @@ impl Start {
     }
 
     fn stamp(ctx: &Ctx) -> Stamp {
-        (ctx.status.finished, wordbook::today(), Self::counts(ctx), Self::tiles(ctx))
+        (ctx.tree_rev, ctx.progress.rev(), ctx.today, ctx.settings.unit.clone())
     }
 
     /// The tiles in their fixed order, each once it has a reason to be there.
@@ -128,9 +137,11 @@ impl Start {
 
     fn read_current(&mut self, ctx: &mut Ctx) {
         let stamp = Self::stamp(ctx);
-        self.counts = stamp.2;
-        if stamp.3 != self.shown {
-            self.follow(stamp.3.clone());
+        self.counts = Self::counts(ctx);
+        self.mastered_total = ctx.progress.mastered_count();
+        let next_tiles = Self::tiles(ctx);
+        if next_tiles != self.shown {
+            self.follow(next_tiles);
         }
         self.read_at = Some(stamp);
         self.faces.clear();
@@ -233,37 +244,48 @@ impl Screen for Start {
 
     fn prepare(&mut self, ctx: &mut Ctx) {
         let tiles = self.shown.clone();
-        self.row.prepare(tiles.len());
+        let view_w = Canvas::now().view_w();
+        self.row.prepare(tiles.len(), view_w);
         let mut faces = std::mem::take(&mut self.faces);
         faces.retain(|index, _| self.row.visible.iter().any(|(i, _)| i == index));
         let canvas = Canvas::for_target(ctx.px);
+        let font_gen = ctx.text.generation();
+        let tree_rev = ctx.tree_rev;
         for &(index, _) in &self.row.visible {
             let tile = &tiles[index];
             let size = (ctx.pixels(tile_width(tile) + 2.0 * PAD), ctx.pixels(TILE_H + EDGE + 2.0 * PAD));
             let focused = index == self.row.focus;
-            if faces.get(&index).is_some_and(|(active, target)| *active == focused && target.size() == size) {
+            if faces.get(&index).is_some_and(|(active, tr, fg, target)| {
+                *active == focused && *tr == tree_rev && *fg == font_gen && target.size() == size
+            }) {
                 continue;
             }
-            let (active, target) = faces.entry(index).or_insert_with(|| (focused, Target::new(size.0, size.1)));
+            let (active, tr, fg, target) =
+                faces.entry(index).or_insert_with(|| (focused, tree_rev, font_gen, Target::new(size.0, size.1)));
             if target.size() != size {
                 *target = Target::new(size.0, size.1);
             }
             target.paint(|| self.draw_tile(ctx, &canvas, tile, focused));
             *active = focused;
+            *tr = tree_rev;
+            *fg = font_gen;
         }
         self.faces = faces;
     }
 
     fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
-        // The app's name and how many words are mastered.
-        widgets::round(ctx, c, 24.0, 12.0, 34.0, 34.0, 10.0, cv::PURPLE);
-        widgets::cards(c, 41.0, 30.0, 22.0, cv::WHITE, cv::PURPLE);
-        c.text_mid(&ctx.text, Face::Title, t("app"), 68.0, 29.0, 23.0, cv::INK);
-        let score = fill("mastered_total", &[&ctx.progress.mastered_count()]);
+        let (cl, cr) = c.content_x(920.0);
+        // The app's name and how many words are mastered (shapes batched before text).
+        let score = fill("mastered_total", &[&self.mastered_total]);
         let sw = ctx.text.measure(Face::Bold, &score, 15.0) + 52.0;
-        widgets::round(ctx, c, 616.0 - sw, 12.0, sw, 34.0, 17.0, cv::rgb(0xfef3c7));
-        widgets::star(c, 630.0 - sw, 29.0, 9.0, cv::YELLOW);
-        c.text_mid(&ctx.text, Face::Bold, &score, 646.0 - sw, 29.0, 15.0, cv::rgb(0x92400e));
+        let rx = cr - 24.0;
+        let lx = cl + 24.0;
+        widgets::round(ctx, c, lx, 12.0, 34.0, 34.0, 10.0, cv::PURPLE);
+        widgets::cards(c, lx + 17.0, 30.0, 22.0, cv::WHITE, cv::PURPLE);
+        widgets::round(ctx, c, rx - sw, 12.0, sw, 34.0, 17.0, cv::rgb(0xfef3c7));
+        widgets::star(c, rx - sw + 14.0, 29.0, 9.0, cv::YELLOW);
+        c.text_mid(&ctx.text, Face::Title, t("app"), lx + 44.0, 29.0, 23.0, cv::INK);
+        c.text_mid(&ctx.text, Face::Bold, &score, rx - sw + 30.0, 29.0, 15.0, cv::rgb(0x92400e));
 
         let tiles = self.shown.clone();
         if tiles.is_empty() {
@@ -285,7 +307,7 @@ impl Screen for Start {
         }
 
         for &(i, distance) in &self.row.visible {
-            if let Some((_, target)) = self.faces.get(&i) {
+            if let Some((_, _, _, target)) = self.faces.get(&i) {
                 let size = (tile_width(&tiles[i]) + 2.0 * PAD, TILE_H + EDGE + 2.0 * PAD);
                 self.row.draw(c, target, distance, (cv::W / 2.0, ROW_Y), size, 1.2);
             }

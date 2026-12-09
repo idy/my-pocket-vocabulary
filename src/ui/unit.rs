@@ -28,7 +28,11 @@ pub struct UnitPage {
     /// How far each mode has come forward, following the focus.
     lift: [f32; 3],
     lesson: Option<Lesson>,
-    read_at: Option<u64>,
+    ready: bool,
+    seen: usize,
+    counts: LevelCounts,
+    read_at: Option<(u64, u64)>,
+    stats_rev: Option<u64>,
 }
 
 const MODES: [(&str, Color, Color); 3] = [
@@ -38,26 +42,51 @@ const MODES: [(&str, Color, Color); 3] = [
 ];
 
 /// The mode cards: their size, the gap between them, and their top-left corner.
-const CARD: f32 = 184.0;
-const CARD_GAP: f32 = 14.0;
-const CARDS_X: f32 = 30.0;
-const CARDS_Y: f32 = 146.0;
+const CARD: f32 = 180.0;
+const CARD_GAP: f32 = 16.0;
+const CARDS_X: f32 = (cv::W - (3.0 * CARD + 2.0 * CARD_GAP)) / 2.0;
+const CARDS_Y: f32 = 138.0;
 /// The top of the picture row and of the level line under it.
 const PICS_Y: f32 = 352.0;
-const STATUS_Y: f32 = 408.0;
+const STATUS_Y: f32 = 410.0;
 /// At most this many pictures, then a `+k`.
 const MAX_PICS: usize = 9;
 
 impl UnitPage {
     pub fn new(_ctx: &Ctx, unit: &str) -> UnitPage {
-        UnitPage { unit: unit.to_string(), focus: 0, lift: [1.0, 0.0, 0.0], lesson: None, read_at: None }
+        UnitPage {
+            unit: unit.to_string(),
+            focus: 0,
+            lift: [1.0, 0.0, 0.0],
+            lesson: None,
+            ready: false,
+            seen: 0,
+            counts: LevelCounts::default(),
+            read_at: None,
+            stats_rev: None,
+        }
     }
 
     fn read(&mut self, ctx: &mut Ctx) {
-        self.read_at = Some(ctx.status.finished);
-        self.lesson = tree::unit(&ctx.tree, &self.unit)
-            .map(|(b, e)| (b.clone(), e.dir.clone()))
-            .and_then(|(book, dir)| ctx.lesson(&book, &dir));
+        self.read_at = Some((ctx.tree_rev, ctx.status.finished));
+        let found = tree::unit(&ctx.tree, &self.unit).map(|(b, e)| (b.clone(), e.clone()));
+        self.ready = found.as_ref().is_some_and(|(b, e)| here(b, e) != Here::Missing);
+        self.lesson = found.and_then(|(book, ep)| ctx.lesson(&book, &ep.dir));
+        self.stats_rev = None;
+        self.refresh_stats(ctx);
+    }
+
+    fn refresh_stats(&mut self, ctx: &Ctx) {
+        if self.stats_rev == Some(ctx.progress.rev()) {
+            return;
+        }
+        self.stats_rev = Some(ctx.progress.rev());
+        self.seen = self.lesson.as_ref().map_or(0, |l| l.words.iter().filter(|w| ctx.progress.seen(&w.id)).count());
+        self.counts = self
+            .lesson
+            .as_ref()
+            .map(|l| LevelCounts::of(&ctx.progress, l.words.iter().map(|w| w.id.as_str())))
+            .unwrap_or_default();
     }
 
     fn book(&self, ctx: &Ctx) -> Option<(Node, usize)> {
@@ -85,13 +114,22 @@ impl UnitPage {
         let parts_w: f32 = parts.iter().map(|(_, s)| dot + 5.0 + ctx.text.measure(Face::Body, s, size)).sum::<f32>()
             + gap * (parts.len() as f32 - 1.0).max(0.0);
         let mut x = (cv::W - done_w - parts_w) / 2.0;
+        // Pass 1: check mark + all level dots in ShapeAtlas.
+        let mut sx = x;
+        if done.is_some() {
+            widgets::check(c, sx + 6.0, cy, 15.0, cv::GREEN_DARK);
+            sx += done_w;
+        }
+        for (level, label) in &parts {
+            c.circle(sx + dot / 2.0, cy, dot / 2.0, widgets::level_color(*level));
+            sx += dot + 5.0 + ctx.text.measure(Face::Body, label, size) + gap;
+        }
+        // Pass 2: all text labels in FontAtlas.
         if let Some(done) = done {
-            widgets::check(c, x + 6.0, cy, 15.0, cv::GREEN_DARK);
             x += 17.0;
             x += c.text_mid(&ctx.text, Face::Bold, done, x, cy, size, cv::GREEN_DARK) + gap;
         }
-        for (level, label) in parts {
-            c.circle(x + dot / 2.0, cy, dot / 2.0, widgets::level_color(level));
+        for (_, label) in parts {
             x += dot + 5.0;
             x += c.text_mid(&ctx.text, Face::Body, &label, x, cy, size, cv::SOFT) + gap;
         }
@@ -107,9 +145,10 @@ impl UnitPage {
 
 impl Screen for UnitPage {
     fn update(&mut self, ctx: &mut Ctx) -> Nav {
-        if self.read_at != Some(ctx.status.finished) {
+        if self.read_at != Some((ctx.tree_rev, ctx.status.finished)) {
             self.read(ctx);
         }
+        self.refresh_stats(ctx);
         let Some((book, k)) = self.book(ctx) else { return Nav::Pop };
         let episode = book.info.episodes[k].clone();
         let follow = 1.0 - (-ctx.dt * 20.0).exp();
@@ -131,7 +170,7 @@ impl Screen for UnitPage {
             self.go_to(ctx, &book, k + 1);
             return Nav::Stay;
         }
-        if i.pressed(Button::Y) && here(&book, &episode) != Here::Missing {
+        if i.pressed(Button::Y) && self.ready {
             if let Some(lesson) = self.lesson.clone() {
                 let textbook = book.path.rsplit_once('/').and_then(|(p, _)| tree::find(&ctx.tree, p)).map(Node::title);
                 let book_lbl = textbook.map(|t| format!("{t} {}", book.title())).unwrap_or_else(|| book.title());
@@ -145,7 +184,7 @@ impl Screen for UnitPage {
         } else if i.pressed(Button::Right) {
             self.focus = (self.focus + 1).min(MODES.len() - 1);
         } else if i.pressed(Button::A) {
-            if here(&book, &episode) == Here::Missing {
+            if !self.ready {
                 ctx.download_unit(&book.path, &episode.dir);
                 return Nav::Stay;
             }
@@ -167,40 +206,43 @@ impl Screen for UnitPage {
     }
 
     fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
+        if self.read_at != Some((ctx.tree_rev, ctx.status.finished)) {
+            self.read(ctx);
+        }
+        self.refresh_stats(ctx);
         let Some((book, k)) = self.book(ctx) else { return };
         let episode = book.info.episodes[k].clone();
+        let (cl, cr) = c.content_x(920.0);
         let textbook = book.path.rsplit_once('/').and_then(|(p, _)| tree::find(&ctx.tree, p)).map(Node::title);
         let crumb = textbook.map(|t| format!("{t} {}", book.title())).unwrap_or_else(|| book.title());
-        let crumb = ctx.text.fit(Face::Bold, &crumb, 16.0, 440.0);
-        c.text_mid(&ctx.text, Face::Bold, &crumb, 24.0, 29.0, 16.0, cv::MUTED);
         let chip = t("pick_textbook");
         let cw = ctx.text.measure(Face::Bold, chip, 15.0) + 48.0;
-        widgets::round(ctx, c, 616.0 - cw, 12.0, cw, 34.0, 17.0, cv::SURFACE);
-        widgets::glyph(ctx, c, "X", 624.0 - cw, 29.0);
-        c.text_mid(&ctx.text, Face::Bold, chip, 654.0 - cw, 29.0, 15.0, cv::SOFT);
+        let rx = cr - 24.0;
+        let lx = cl + 24.0;
+        let crumb = ctx.text.fit(Face::Bold, &crumb, 16.0, (rx - cw - 16.0 - lx).max(200.0));
+        c.text_mid(&ctx.text, Face::Bold, &crumb, lx, 29.0, 16.0, cv::MUTED);
+        widgets::round(ctx, c, rx - cw, 12.0, cw, 34.0, 17.0, cv::SURFACE);
+        widgets::glyph(ctx, c, "X", rx - cw + 8.0, 29.0);
+        c.text_mid(&ctx.text, Face::Bold, chip, rx - cw + 38.0, 29.0, 15.0, cv::SOFT);
 
         let name = unit_name(&episode);
         let title =
             if episode.label.is_empty() || episode.title.is_empty() { String::new() } else { episode.title.clone() };
         if title.is_empty() {
             let label = ctx.text.fit(Face::Title, name, 34.0, 580.0);
-            c.text_center(&ctx.text, Face::Title, &label, cv::W / 2.0, 96.0, 34.0, cv::INK);
+            c.text_center(&ctx.text, Face::Title, &label, cv::W / 2.0, 92.0, 34.0, cv::INK);
         } else {
-            c.text_center(&ctx.text, Face::Bold, name, cv::W / 2.0, 74.0, 16.0, cv::MUTED);
+            c.text_center(&ctx.text, Face::Bold, name, cv::W / 2.0, 70.0, 16.0, cv::MUTED);
             let title = ctx.text.fit(Face::Title, &title, 34.0, 580.0);
-            c.text_center(&ctx.text, Face::Title, &title, cv::W / 2.0, 108.0, 34.0, cv::INK);
+            c.text_center(&ctx.text, Face::Title, &title, cv::W / 2.0, 102.0, 34.0, cv::INK);
         }
 
-        let ready = here(&book, &episode) != Here::Missing;
+        let ready = self.ready;
         let words = self.lesson.as_ref().map_or(episode.words as usize, |l| l.words.len());
         let chinese = self.lesson.as_ref().is_some_and(Lesson::chinese);
         let noun = if chinese { "n_chars" } else { "n_words" };
-        let seen = self.lesson.as_ref().map_or(0, |l| l.words.iter().filter(|w| ctx.progress.seen(&w.id)).count());
-        let counts = self
-            .lesson
-            .as_ref()
-            .map(|l| LevelCounts::of(&ctx.progress, l.words.iter().map(|w| w.id.as_str())))
-            .unwrap_or_default();
+        let seen = self.seen;
+        let counts = self.counts;
         let subs = [
             fill(noun, &[&words]),
             if seen > 0 {
@@ -214,7 +256,7 @@ impl Screen for UnitPage {
         ];
 
         // Three square mode cards, the chosen one lifted forward.
-        let mut order: Vec<usize> = (0..MODES.len()).collect();
+        let mut order: [usize; 3] = [0, 1, 2];
         order.sort_by(|a, b| self.lift[*a].total_cmp(&self.lift[*b]));
         for m in order {
             let (key, color, dark) = MODES[m];
@@ -222,36 +264,36 @@ impl Screen for UnitPage {
             let (w, h, r) = (CARD, CARD, 24.0);
             let (x, y) = (CARDS_X + m as f32 * (CARD + CARD_GAP), CARDS_Y);
             let cx = x + w / 2.0;
-            let c = &c.zoomed(0.97 + 0.07 * lift, cx, y + h / 2.0, -4.0 * lift);
+            let c = &c.zoomed(0.97 + 0.06 * lift, cx, y + h / 2.0, -4.0 * lift);
             let (color, dark) = if ready { (color, dark) } else { (cv::rgb(0x9a98a8), cv::rgb(0x76748a)) };
             let depth = 6.0;
             if lift > 0.01 {
                 widgets::round(
                     ctx,
                     c,
-                    x - 9.0,
-                    y - 9.0,
-                    w + 18.0,
-                    h + depth + 18.0,
-                    r + 9.0,
-                    cv::faded(color, 0.7 * lift),
+                    x - 8.5,
+                    y - 8.5,
+                    w + 17.0,
+                    h + depth + 17.0,
+                    r + 8.5,
+                    cv::faded(color, 0.72 * lift),
                 );
                 widgets::round(ctx, c, x - 4.0, y - 4.0, w + 8.0, h + depth + 8.0, r + 4.0, cv::WHITE);
             }
             widgets::round(ctx, c, x, y, w, h + depth, r, dark);
             widgets::round(ctx, c, x, y, w, h, r, color);
-            let icon_y = y + 58.0;
+            let icon_y = y + 56.0;
             match m {
-                0 => widgets::headphones(c, cx, icon_y, 56.0, cv::WHITE),
-                1 => widgets::cards(c, cx, icon_y, 56.0, cv::WHITE, color),
-                _ => widgets::keyboard(c, cx, icon_y, 56.0, cv::WHITE, color),
+                0 => widgets::headphones(c, cx, icon_y, 54.0, cv::WHITE),
+                1 => widgets::cards(c, cx, icon_y, 54.0, cv::WHITE, color),
+                _ => widgets::keyboard(c, cx, icon_y, 54.0, cv::WHITE, color),
             }
             let title_lbl = t(key);
             let title_sz = widgets::fit_size(&ctx.text, Face::Title, title_lbl, 27.0, 18.0, w - 20.0);
-            c.text_center(&ctx.text, Face::Title, title_lbl, cx, y + 111.0, title_sz, cv::WHITE);
+            c.text_center(&ctx.text, Face::Title, title_lbl, cx, y + 109.0, title_sz, cv::WHITE);
             let sub = ctx.text.fit(Face::Bold, &subs[m], 13.5, w - 20.0);
-            c.text_center(&ctx.text, Face::Bold, &sub, cx, y + 146.0, 13.5, alpha(cv::WHITE, 0.92));
-            let veil = if ready { 0.28 * (1.0 - lift) } else { 0.72 };
+            c.text_center(&ctx.text, Face::Bold, &sub, cx, y + 144.0, 13.5, alpha(cv::WHITE, 0.92));
+            let veil = if ready { 0.18 * (1.0 - lift) } else { 0.72 };
             if veil > 0.005 {
                 widgets::round(ctx, c, x, y, w, h + depth, r, alpha(cv::WHITE, veil));
             }
@@ -259,6 +301,7 @@ impl Screen for UnitPage {
 
         if let Some(lesson) = &self.lesson {
             // The first pictures, each ringed in its word's level colour, then how many more.
+            // Pass 1: all level rings in one ShapeAtlas batch; Pass 2: all photos.
             let shown = lesson.words.len().min(MAX_PICS);
             let more = lesson.words.len() - shown;
             let slots = shown + usize::from(more > 0);
@@ -269,6 +312,9 @@ impl Screen for UnitPage {
                 let at = (x0 + n as f32 * (size + gap), PICS_Y, size, size);
                 let level = ctx.progress.level(&word.id);
                 widgets::level_ring(ctx, c, at, 13.0, 3.0, level);
+            }
+            for (n, word) in lesson.words.iter().take(shown).enumerate() {
+                let at = (x0 + n as f32 * (size + gap), PICS_Y, size, size);
                 widgets::photo(ctx, c, word.image.as_deref(), at, 13.0);
             }
             if more > 0 {
