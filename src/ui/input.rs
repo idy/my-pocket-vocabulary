@@ -227,7 +227,7 @@ impl Controls {
             return;
         }
         let mut modified = false;
-        let frame = self.input.read_filtered(time, false, |keys| {
+        let frame = self.input.read_filtered(time, |keys| {
             if *keys & system_modifiers() != 0 {
                 modified = true;
                 *keys = 0;
