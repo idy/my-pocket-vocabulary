@@ -17,7 +17,7 @@ Run from the repository root. `./scripts/dev.sh test` must pass before each comm
 ## Project rules
 
 - The app ships no word lists. Textbook content comes from idy/lingo through `https://pocketlibrary.cc/my-pocket-vocabulary/pocket-dir.json`; fix content there, not here.
-- Downloading follows My Pocket Library's `online.rs`: a unit is used only after every file matches the catalogue's SHA-256 and its `.pocket-installed` stamp is written. Syncing never deletes what is downloaded.
+- Downloading and catalogue syncing are shared with My Pocket Library through `idy/my-pocket-core` (`my_pocket_core::catalog`): downloaded content lives under `$GIZLET_SAVE_DIR/library/lingo/`, a unit is used only after every file matches the catalogue's SHA-256 and its `.pocket-installed` stamp is written, and syncing never deletes what is downloaded.
 - The levels come from the catalogue: never hard-code series, textbooks or how many levels there are. A level with one choice is skipped.
 - Only Practice and Review today ask for spelling. Listen, Learn and the Mistakes Book never write to the history; spelling rounds append one record per word's first try (`m: "practice" | "review"`; 0.3's `"mistakes"` records still replay).
 - `history.jsonl` and `seen.jsonl` are append-only and never drop a record. Sense IDs from `lesson.json` key the progress; `src/memory.rs` replays `spell` records into 5 Leitner boxes and each word's one level (new, learning, mistake, mastered). Every progress number on screen counts these levels or due dates; a miss on the day a word is first spelled is not a lapse.

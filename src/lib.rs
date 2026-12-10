@@ -1,52 +1,32 @@
 //! My Pocket Vocabulary's logic, kept apart from the UI so it can be tested
 //! without a display: the online catalogue and its downloads, the textbook
-//! tree on the card, lessons, practice, progress, settings, the TF2 card,
-//! the power service, and the audio player it loads at run time.
+//! tree, lessons, practice, progress, settings, and the audio player it loads
+//! at run time. Shared core primitives come from `my-pocket-core`.
 
 pub mod art;
 pub mod catalog;
 pub mod gst;
 pub mod i18n;
-pub mod images;
 pub mod lesson;
 pub mod listen;
 pub mod memory;
-pub mod natural;
 pub mod phonics;
-pub mod places;
-pub mod power;
 pub mod practice;
 pub mod print;
 pub mod progress;
 pub mod rng;
 pub mod settings;
 pub mod tree;
-pub mod volume;
 pub mod worksheet;
+
+pub use my_pocket_core::{images, natural, now, power, replace_file, save_dir, volume};
 
 use std::path::{Path, PathBuf};
 
-/// Where My Pocket Vocabulary keeps the profile's files: `GIZLET_SAVE_DIR`, or `./save`.
-pub fn save_dir() -> PathBuf {
-    std::env::var_os("GIZLET_SAVE_DIR").map(Into::into).unwrap_or_else(|| "save".into())
-}
-
-/// Replaces `to` with `from`, handling Windows where `rename` can fail if `to` exists.
-pub fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    match std::fs::rename(from, to) {
-        Ok(()) => Ok(()),
-        #[cfg(windows)]
-        Err(_) if to.exists() => {
-            let _ = std::fs::remove_file(to);
-            std::fs::rename(from, to)
-        }
-        Err(e) => Err(e),
-    }
-}
-
-/// Seconds since the Unix epoch.
-pub fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+/// The textbook library root inside the profile's save folder:
+/// `$GIZLET_SAVE_DIR/library/lingo`.
+pub fn library_root(save: &Path) -> PathBuf {
+    my_pocket_core::library_root(save, Some("lingo"))
 }
 
 /// The local calendar day of a Unix time, counted from 1970-01-01.

@@ -169,8 +169,7 @@ pub struct Ctx {
     pub time: f64,
     pub save: PathBuf,
     pub settings: Settings,
-    pub tf2: Option<PathBuf>,
-    /// The textbooks on the card, as the catalogue laid them out.
+    /// The textbooks in the library folder, as the catalogue laid them out.
     pub tree: Vec<Node>,
     /// Monotonic revision bumped whenever `tree` is reloaded.
     pub tree_rev: u64,
@@ -200,8 +199,6 @@ pub struct Ctx {
     today_checked: f64,
     toast: Option<(String, f64)>,
     volume_until: f64,
-    #[cfg(target_os = "linux")]
-    tf2_checked: f64,
     seen_finished: u64,
     /// The last sync failed because the network was out.
     pub offline: bool,
@@ -231,11 +228,10 @@ impl Ctx {
             progress,
             settings,
             save,
-            tf2: wordbook::places::detect_tf2(),
             tree: Vec::new(),
             tree_rev: 0,
             index: SenseIndex::default(),
-            downloads: Downloads::start(),
+            downloads: catalog::start_downloads(),
             status: Status::default(),
             power: Power::new(),
             power_events: Vec::new(),
@@ -250,8 +246,6 @@ impl Ctx {
             rng: seed.map_or_else(Rng::from_time, Rng::new),
             toast: None,
             volume_until: 0.0,
-            #[cfg(target_os = "linux")]
-            tf2_checked: 0.0,
             seen_finished: 0,
             offline: false,
         };
@@ -261,9 +255,9 @@ impl Ctx {
         ctx
     }
 
-    /// The folder the textbooks are kept in: `lingo` in the library folder.
+    /// The folder the textbooks are kept in: `$GIZLET_SAVE_DIR/library/lingo`.
     pub fn root(&self) -> PathBuf {
-        self.settings.root(self.tf2.as_deref(), &self.save).join("lingo")
+        wordbook::library_root(&self.save)
     }
 
     /// Reads the textbook tree again and refreshes the cached downloaded sense index.
@@ -278,8 +272,8 @@ impl Ctx {
                 chars.push_str(title);
             }
             for e in &node.info.episodes {
-                chars.push_str(&e.label);
-                chars.push_str(&e.group);
+                chars.push_str(&e.extra.label);
+                chars.push_str(&e.extra.group);
                 chars.push_str(&e.title);
             }
             stack.extend(node.children.iter());
@@ -289,9 +283,11 @@ impl Ctx {
 
     /// Fetch a visible edition's jacket once per catalogue refresh.
     pub fn request_cover(&mut self, node: &Node) {
-        let Some(cover) = &node.info.book_cover else { return };
+        let Some(cover) = &node.info.extra.book_cover else { return };
         if node.cover.is_none() && !self.offline && self.requested_covers.insert(cover.sha256.clone()) {
-            self.downloads.push(Task::Artwork { root: self.root(), cover: cover.clone() });
+            if let Some(task) = cover.task(&self.root()) {
+                self.downloads.push(task);
+            }
         }
     }
 
@@ -303,11 +299,11 @@ impl Ctx {
     }
 
     pub fn download_book(&mut self, book: &str) {
-        self.downloads.push(Task::Book { root: self.root(), book: book.to_string() });
+        self.downloads.push(Task::Collection { root: self.root(), path: book.to_string() });
     }
 
     pub fn download_unit(&mut self, book: &str, dir: &str) {
-        self.downloads.push(Task::Unit { root: self.root(), book: book.to_string(), dir: dir.to_string() });
+        self.downloads.push(Task::Episode { root: self.root(), path: book.to_string(), dir: dir.to_string() });
     }
 
     /// Whether the catalogue has never come.
@@ -426,7 +422,7 @@ impl Ctx {
             self.offline = false;
         }
         for (task, failure) in std::mem::take(&mut self.status.failures) {
-            if matches!(task, Task::Artwork { .. }) {
+            if matches!(task, Task::File { .. }) {
                 eprintln!("wordbook: cover unavailable: {failure:?}");
                 continue;
             }
@@ -469,17 +465,6 @@ impl App {
         }
         ctx.input.poll(ctx.dt, ctx.time);
         ctx.power_events = ctx.power.events();
-        #[cfg(target_os = "linux")]
-        if ctx.time - ctx.tf2_checked > 5.0 {
-            ctx.tf2_checked = ctx.time;
-            let before = ctx.root();
-            ctx.tf2 = wordbook::places::detect_tf2();
-            if ctx.root() != before {
-                ctx.forget_images();
-                ctx.reload();
-                ctx.sync();
-            }
-        }
         ctx.follow_downloads();
         for (button, step) in [(Button::VolUp, 0.05), (Button::VolDown, -0.05)] {
             if ctx.input.pressed(button) {

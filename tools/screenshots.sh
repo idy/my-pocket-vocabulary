@@ -17,7 +17,7 @@ samples=$root/samples
 save=$(mktemp -d)
 trap 'rm -rf "$save"' EXIT
 stage="$save/out"
-mkdir -p "$out" "$samples" "$stage" "$save/card" "$save/hist"
+mkdir -p "$out" "$samples" "$stage" "$save/hist"
 
 # Mock gizlet print CLI so print.png displays a ready printer status without needing hardware.
 mock_cli="$save/mock-gizlet"
@@ -35,7 +35,7 @@ EOF
 chmod +x "$mock_cli"
 
 run() {
-    GIZLET_SAVE_DIR="$1" WORDBOOK_TF2="$save/card" GIZLET_LANG=zh-CN WORDBOOK_SEED=7 \
+    GIZLET_SAVE_DIR="$1" GIZLET_LANG=zh-CN WORDBOOK_SEED=7 \
         GIZLET_CLI="$mock_cli" WORDBOOK_PRINT_OUT="${4:-}" WORDBOOK_WINDOW=1024x768 \
         WORDBOOK_SCRIPT="$3" WORDBOOK_CAPTURE="$2" ./target/debug/wordbook
 }
@@ -45,19 +45,19 @@ shot() {
 
 # Fetch the catalogue first, so the presses below find the screens they expect.
 run "$save" "$save/sync.png" "wait:25"
-if [ ! -d "$save/card/lingo/en/cambridge/super-minds/1" ]; then
+if [ ! -d "$save/library/lingo/en/cambridge/super-minds/1" ]; then
     run "$save" "$save/sync.png" "wait:40"
 fi
-[ -d "$save/card/lingo/en/cambridge/super-minds/1" ] || { echo "the catalogue did not arrive" >&2; exit 1; }
+[ -d "$save/library/lingo/en/cambridge/super-minds/1" ] || { echo "the catalogue did not arrive" >&2; exit 1; }
 # From the start page: English, Cambridge English, Super Minds, Level 1.
 to_level="A wait:1 Right wait:0.8 A wait:1 A wait:1 Down A wait:1.2"
 # Download the whole book from its first row; resume once if the network is slow.
 shot units "wait:2 $to_level A wait:45"
-if [ ! -f "$save/card/lingo/en/cambridge/super-minds/1/u09/.pocket-installed" ]; then
+if [ ! -f "$save/library/lingo/en/cambridge/super-minds/1/u09/.pocket-installed" ]; then
     shot units "wait:2 $to_level A wait:60"
 fi
-[ -f "$save/card/lingo/en/cambridge/super-minds/1/u01/.pocket-installed" ] || { echo "Super Minds 1 Unit 1 did not finish downloading" >&2; exit 1; }
-[ -f "$save/card/lingo/en/cambridge/super-minds/1/u09/.pocket-installed" ] || { echo "Super Minds 1 book did not finish downloading" >&2; exit 1; }
+[ -f "$save/library/lingo/en/cambridge/super-minds/1/u01/.pocket-installed" ] || { echo "Super Minds 1 Unit 1 did not finish downloading" >&2; exit 1; }
+[ -f "$save/library/lingo/en/cambridge/super-minds/1/u09/.pocket-installed" ] || { echo "Super Minds 1 book did not finish downloading" >&2; exit 1; }
 # Unit 1 becomes the unit to continue (zero history: the start page opens on Continue).
 run "$save" "$save/unit-fresh.png" "wait:2 $to_level Down A wait:1.5"
 [ -f "$save/settings.ini" ] || { echo "settings.ini was not written by Unit 1 selection" >&2; exit 1; }
@@ -74,7 +74,8 @@ run "$save" "$save/print-unit-done.png" "wait:1 A wait:1 Y wait:1 A wait:1.5" "$
 
 # Build a separate simulated multi-day history save folder so zero-history shots above stay untouched.
 cp "$save/settings.ini" "$save/hist/settings.ini"
-python3 - "$save/card/lingo/en/cambridge/super-minds/1/u01/lesson.json" "$save/hist/history.jsonl" <<'PY'
+ln -s "$save/library" "$save/hist/library"
+python3 - "$save/library/lingo/en/cambridge/super-minds/1/u01/lesson.json" "$save/hist/history.jsonl" <<'PY'
 import json, sys, time
 lesson = json.load(open(sys.argv[1], encoding="utf-8"))
 entries = lesson["entries"]

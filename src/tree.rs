@@ -37,7 +37,7 @@ impl Node {
     }
 
     pub fn is_book(&self) -> bool {
-        self.info.is_book()
+        catalog::is_book(&self.info)
     }
 
     /// The node shown when this one is opened: a level with one choice is
@@ -99,11 +99,11 @@ fn read_children(root: &Path, dir: &Path) -> Vec<Node> {
 fn read_node(root: &Path, dir: &Path) -> Option<Node> {
     let info = catalog::read_dir_info(dir)?;
     let path = dir.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/");
-    let cover = match &info.book_cover {
+    let cover = match &info.extra.book_cover {
         Some(art) => art.cached(root).filter(|p| p.is_file()),
         None => Some(dir.join("cover.jpg")).filter(|p| p.is_file()),
     };
-    let children = if info.is_book() { Vec::new() } else { read_children(root, dir) };
+    let children = if catalog::is_book(&info) { Vec::new() } else { read_children(root, dir) };
     let node = Node { path, dir: dir.to_path_buf(), info, cover, children };
     (node.is_book() || !node.children.is_empty()).then_some(node)
 }
@@ -151,10 +151,10 @@ pub fn here(book: &Node, episode: &Episode) -> Here {
 
 /// A unit's name: its label, or for a lesson in a group, its title.
 pub fn unit_name(episode: &Episode) -> &str {
-    if episode.label.is_empty() {
+    if episode.extra.label.is_empty() {
         &episode.title
     } else {
-        &episode.label
+        &episode.extra.label
     }
 }
 
@@ -180,7 +180,7 @@ mod tests {
         assert!(opened.is_book());
         assert_eq!(find(&tree, "en/cambridge/sm").unwrap().cover.as_ref().map(|p| p.is_file()), Some(true));
         let (book, unit) = unit(&tree, "en/cambridge/sm/1/u02").unwrap();
-        assert_eq!((book.info.id.as_str(), unit.label.as_str()), ("sm1", "Unit 2"));
+        assert_eq!((book.info.id.as_str(), unit.extra.label.as_str()), ("sm1", "Unit 2"));
         assert_eq!(here(book, unit), Here::Missing);
         assert_eq!(language(&tree, "en/cambridge"), Some("en".into()));
         assert!(super::unit(&tree, "en/cambridge/sm/1/u09").is_none());

@@ -71,12 +71,11 @@ Every push to `main` publishes `<version>-dev.<run number>` across all four targ
 
 | Variable | Sets |
 | --- | --- |
-| `GIZLET_SAVE_DIR` | The save folder (default `./save`): settings, `history.jsonl`, `seen.jsonl`, `worksheets/`, and `library/` when there is no TF2 card |
+| `GIZLET_SAVE_DIR` | The save folder (default `./save`): settings, `history.jsonl`, `seen.jsonl`, `worksheets/`, and `library/lingo/` |
 | `GIZLET_LANG` | The interface language |
 | `GIZLET_CLI` | Path to the `gizlet` CLI binary for wireless printing (defaults to `gizlet` on `PATH`) |
 | `WORDBOOK_PRINT_OUT` | Export generated worksheet PDFs directly to this path on desktop without submitting to a printer |
-| `WORDBOOK_CATALOG` | Another catalogue than `https://pocketlibrary.cc/my-pocket-vocabulary/pocket-dir.json`; `file://` works |
-| `WORDBOOK_TF2` | The TF2 card's folder, instead of looking for it |
+| `WORDBOOK_CATALOG` | Override the online HTTP(S) catalogue URL instead of `https://pocketlibrary.cc/my-pocket-vocabulary/pocket-dir.json` |
 | `WORDBOOK_SCRIPT`, `WORDBOOK_CAPTURE` | Button presses to replay, and where to save the screen when they end. A scripted run draws in a hidden window that never takes focus, stays silent, and ignores real keys |
 | `WORDBOOK_MUTE` | Set to `1` to mute playback without opening an audio device |
 | `WORDBOOK_PROFILE` | Label for per-frame draw/vertex/CPU profiling logged on exit |
@@ -87,7 +86,7 @@ Every push to `main` publishes `<version>-dev.<run number>` across all four targ
 
 | Path | Holds |
 | --- | --- |
-| `src/catalog.rs` | Syncing the catalogue and downloading books and units, adapted from My Pocket Library's `online.rs` |
+| `src/catalog.rs` | Syncing the catalogue and downloading books and units, powered by [my-pocket-core](https://github.com/idy/my-pocket-core) |
 | `src/tree.rs` | The downloaded folders as language, series, textbook, book and unit |
 | `src/lesson.rs` | Reading a unit's `lesson.json` (including optional `phonics`, `pinyin`, `dictation`); format in [docs/lesson-format.md](docs/lesson-format.md) |
 | `src/phonics.rs` | Deterministic English phonics splitter (compound roots, syllables, vowel teams, digraphs, magic e, rule chips) |
