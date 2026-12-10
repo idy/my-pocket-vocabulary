@@ -3,8 +3,7 @@
 My Pocket Vocabulary learns from textbooks published by
 [idy/lingo](https://github.com/idy/lingo) at
 `https://pocketlibrary.cc/my-pocket-vocabulary/pocket-dir.json`. The app downloads them into
-`lingo/` in its library folder (the TF2 card, else `library/` in the save
-folder) and uses them from there, offline.
+`$GIZLET_SAVE_DIR/library/lingo/` and uses them from there, offline.
 
 ## On the handheld
 

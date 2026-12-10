@@ -1,14 +1,7 @@
-//! The profile's settings, in `settings.ini` in the save folder: where the
-//! library is, the unit being learned, and how Listen reads.
+//! The profile's settings, in `settings.ini` in the save folder: the unit
+//! being learned, how Listen reads, and worksheet defaults.
 
-use std::path::{Path, PathBuf};
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Folder {
-    /// The TF2 card when it is mounted, else a folder in the save folder.
-    Tf2,
-    Path(PathBuf),
-}
+use std::path::Path;
 
 /// Worksheet layout template saved in `settings.ini`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +28,6 @@ impl PrintTemplate {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
-    pub folder: Folder,
     /// The unit Continue opens: `<book path>/<unit>` under the textbooks.
     pub unit: Option<String>,
     /// How many times Listen reads each word.
@@ -57,7 +49,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
-            folder: Folder::Tf2,
             unit: None,
             reps: 3,
             example: true,
@@ -78,13 +69,10 @@ impl Settings {
         let text = std::fs::read_to_string(save.join("settings.ini")).unwrap_or_default();
         let mut s = Settings::default();
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
-            // A folder's name may end in a space, so only it is kept as written.
-            let raw = value.strip_suffix('\r').unwrap_or(value);
-            let value = raw.trim();
+            let value = value.strip_suffix('\r').unwrap_or(value).trim();
             let number = |choices: &[u32], or: u32| value.parse().ok().filter(|v| choices.contains(v)).unwrap_or(or);
             match key.trim() {
-                "folder" if value == "tf2" => s.folder = Folder::Tf2,
-                "folder" if Path::new(raw).is_absolute() => s.folder = Folder::Path(raw.into()),
+                // Legacy `folder=` lines from older versions are silently ignored.
                 "unit" if crate::catalog::inside(value).is_some() => s.unit = Some(value.to_string()),
                 "reps" => s.reps = number(&REPS, 3),
                 "example" => s.example = value != "0",
@@ -119,12 +107,8 @@ impl Settings {
 
     pub fn store(&self, save: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(save)?;
-        let folder = match &self.folder {
-            Folder::Tf2 => "tf2".to_string(),
-            Folder::Path(p) => p.display().to_string(),
-        };
         let text = format!(
-            "folder={folder}\nunit={}\nreps={}\nexample={}\ntimer={}\nphonics={}\nprint_template={}\nprint_shuffle={}\nprint_answer_key={}\n",
+            "unit={}\nreps={}\nexample={}\ntimer={}\nphonics={}\nprint_template={}\nprint_shuffle={}\nprint_answer_key={}\n",
             self.unit.as_deref().unwrap_or(""),
             self.reps,
             u8::from(self.example),
@@ -137,15 +121,6 @@ impl Settings {
         let tmp = save.join("settings.ini.new");
         std::fs::write(&tmp, text)?;
         crate::replace_file(&tmp, &save.join("settings.ini"))
-    }
-
-    /// The library folder: the chosen folder, or the TF2 card when it is
-    /// mounted, or `library` in the save folder.
-    pub fn root(&self, tf2: Option<&Path>, save: &Path) -> PathBuf {
-        match &self.folder {
-            Folder::Tf2 => tf2.map(Path::to_path_buf).unwrap_or_else(|| save.join("library")),
-            Folder::Path(p) => p.clone(),
-        }
     }
 }
 
@@ -160,13 +135,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_the_chosen_settings() {
+    fn keeps_the_chosen_settings_and_ignores_legacy_folder() {
         let save = std::env::temp_dir().join(format!("wordbook-settings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&save);
         assert_eq!(Settings::load(&save), Settings::default());
-        let custom = save.join("Words ");
         let chosen = Settings {
-            folder: Folder::Path(custom.clone()),
             unit: Some("en/cambridge/super-minds/1/u01".into()),
             reps: 5,
             example: false,
@@ -177,10 +150,19 @@ mod tests {
             print_answer_key: false,
         };
         chosen.store(&save).unwrap();
+        let written = std::fs::read_to_string(save.join("settings.ini")).unwrap();
+        assert!(!written.contains("folder="), "store() must not write legacy folder=");
         assert_eq!(Settings::load(&save), chosen);
-        assert_eq!(chosen.root(None, &save), custom);
-        assert_eq!(Settings::default().root(None, &save), save.join("library"));
-        // An earlier version's settings and unknown values fall back to defaults.
+
+        // Legacy settings.ini with `folder=tf2` or `folder=/media/...` preserves all other settings.
+        std::fs::write(
+            save.join("settings.ini"),
+            "folder=/media/emmc/p3\nunit=en/cambridge/super-minds/1/u01\nreps=5\nexample=0\ntimer=20\nphonics=0\nprint_template=trace\nprint_shuffle=0\nprint_answer_key=0\n",
+        )
+        .unwrap();
+        assert_eq!(Settings::load(&save), chosen);
+
+        // Unknown values fall back to defaults.
         std::fs::write(
             save.join("settings.ini"),
             "folder=tf2\nlesson=pep/u04\ncurve=sm2\nunit=../x\nreps=4\nphonics=maybe\nprint_template=unknown\nprint_shuffle=9\nprint_answer_key=x\n",

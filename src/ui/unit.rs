@@ -226,8 +226,11 @@ impl Screen for UnitPage {
         c.text_mid(&ctx.text, Face::Bold, chip, rx - cw + 38.0, 29.0, 15.0, cv::SOFT);
 
         let name = unit_name(&episode);
-        let title =
-            if episode.label.is_empty() || episode.title.is_empty() { String::new() } else { episode.title.clone() };
+        let title = if episode.extra.label.is_empty() || episode.title.is_empty() {
+            String::new()
+        } else {
+            episode.title.clone()
+        };
         if title.is_empty() {
             let label = ctx.text.fit(Face::Title, name, 34.0, 580.0);
             c.text_center(&ctx.text, Face::Title, &label, cv::W / 2.0, 92.0, 34.0, cv::INK);
@@ -238,7 +241,7 @@ impl Screen for UnitPage {
         }
 
         let ready = self.ready;
-        let words = self.lesson.as_ref().map_or(episode.words as usize, |l| l.words.len());
+        let words = self.lesson.as_ref().map_or(episode.extra.words as usize, |l| l.words.len());
         let chinese = self.lesson.as_ref().is_some_and(Lesson::chinese);
         let noun = if chinese { "n_chars" } else { "n_words" };
         let seen = self.seen;

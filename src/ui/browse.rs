@@ -43,7 +43,7 @@ const SHADE: (f32, f32) = (0.18, 155.0);
 fn color_of(node: &Node, ctx: &Ctx) -> Color {
     let mut path = node.path.as_str();
     loop {
-        if let Some(color) = tree::find(&ctx.tree, path).and_then(|n| cv::parse(n.info.color.as_deref())) {
+        if let Some(color) = tree::find(&ctx.tree, path).and_then(|n| cv::parse(n.info.extra.color.as_deref())) {
             return color;
         }
         match path.rsplit_once('/') {
@@ -57,12 +57,12 @@ fn color_of(node: &Node, ctx: &Ctx) -> Color {
 /// has a cover or textbooks below it, else the nearest one above with a
 /// cover (a book shows its textbook).
 fn face_node<'a>(ctx: &'a Ctx, node: &'a Node) -> &'a Node {
-    if node.info.book_cover.is_some() || node.cover.is_some() || !node.is_book() {
+    if node.info.extra.book_cover.is_some() || node.cover.is_some() || !node.is_book() {
         return node;
     }
     let mut path = node.path.as_str();
     while let Some((up, _)) = path.rsplit_once('/') {
-        if let Some(n) = tree::find(&ctx.tree, up).filter(|n| n.cover.is_some() || n.info.book_cover.is_some()) {
+        if let Some(n) = tree::find(&ctx.tree, up).filter(|n| n.cover.is_some() || n.info.extra.book_cover.is_some()) {
             return n;
         }
         path = up;
@@ -76,7 +76,7 @@ fn covers_below(ctx: &mut Ctx, node: &Node) -> Vec<std::path::PathBuf> {
     for child in &node.children {
         ctx.request_cover(child);
         if let Some(cover) = child.cover.clone().or_else(|| {
-            if child.info.book_cover.is_none() {
+            if child.info.extra.book_cover.is_none() {
                 covers_below(ctx, child).into_iter().next()
             } else {
                 None
@@ -98,7 +98,7 @@ fn card_at_path(ctx: &mut Ctx, c: &Canvas, path: &str, area: (f32, f32, f32, f32
         (
             shown.path.clone(),
             shown.cover.is_some(),
-            shown.info.book_cover.is_some(),
+            shown.info.extra.book_cover.is_some(),
             color_of(shown, ctx),
             shown.title(),
         )
@@ -118,7 +118,7 @@ fn card_at_path(ctx: &mut Ctx, c: &Canvas, path: &str, area: (f32, f32, f32, f32
         let Some(shown) = tree::find(&ctx.tree, &shown_path).cloned() else {
             return wordbook::images::Pixels { width: 1, height: 1, rgba: vec![0, 0, 0, 0] };
         };
-        let below = if shown.cover.is_none() && shown.info.book_cover.is_none() {
+        let below = if shown.cover.is_none() && shown.info.extra.book_cover.is_none() {
             covers_below(ctx, &shown)
         } else {
             Vec::new()
@@ -161,7 +161,7 @@ fn face(
     let to = cv::art(color);
     let from = to.mix(art::WHITE, SHADE.0);
     if let Some(image) = node.cover.as_deref().and_then(|p| wordbook::images::load(p, (pw, ph)).ok()) {
-        if node.info.book_cover.is_some() {
+        if node.info.extra.book_cover.is_some() {
             return art::book_jacket(&image, pw, ph);
         }
         return art::cover(&image, pw, ph, radius, to, (from, to, SHADE.1));
@@ -520,11 +520,11 @@ impl Screen for BookList {
             row_box(c, list_x, list_w, y, k == self.rows.focus);
             let cy = y + ROW / 2.0;
             let (present, total, bytes) = self.book_stats.get(k).copied().unwrap_or((0, book.info.episodes.len(), 0));
-            if let Some(Some(p)) = ctx.status.book(&book.path) {
+            if let Some(Some(p)) = ctx.status.collection(&book.path) {
                 let pct = format!("{}%", (p * 100.0).round());
                 let x = right - ctx.text.measure(Face::Bold, &pct, 15.0);
                 widgets::bar(c, x - 82.0, cy - 5.0, 72.0, 10.0, p, cv::PURPLE);
-            } else if ctx.status.book(&book.path).is_none() {
+            } else if ctx.status.collection(&book.path).is_none() {
                 if present == total {
                     let x = right - ctx.text.measure(Face::Bold, t("downloaded_mark"), 15.0);
                     widgets::check(c, x - 14.0, cy, 20.0, cv::GREEN);
@@ -550,7 +550,7 @@ impl Screen for BookList {
             c.text_mid(&ctx.text, Face::Title, &title, text_x, cy - 9.0, 21.0, cv::INK);
             c.text_mid(&ctx.text, Face::Bold, &below(book), text_x, cy + 14.0, 13.0, cv::MUTED);
             let (present, total, bytes) = self.book_stats.get(k).copied().unwrap_or((0, book.info.episodes.len(), 0));
-            if let Some(p) = ctx.status.book(&book.path) {
+            if let Some(p) = ctx.status.collection(&book.path) {
                 match p {
                     Some(p) => {
                         let pct = format!("{}%", (p * 100.0).round());
@@ -673,7 +673,7 @@ impl Screen for UnitList {
             self.read(ctx);
         }
         let Some((book_title, grouped, count)) = tree::find(&ctx.tree, &self.path)
-            .map(|b| (b.title(), b.info.episodes.iter().any(|e| !e.group.is_empty()), b.info.episodes.len()))
+            .map(|b| (b.title(), b.info.episodes.iter().any(|e| !e.extra.group.is_empty()), b.info.episodes.len()))
         else {
             return;
         };
@@ -694,9 +694,9 @@ impl Screen for UnitList {
         }
         let mut group = "";
         for (k, e) in book.info.episodes.iter().enumerate() {
-            if !e.group.is_empty() && e.group != group {
-                group = &e.group;
-                rows.push(Row::Head(e.group.clone()));
+            if !e.extra.group.is_empty() && e.extra.group != group {
+                group = &e.extra.group;
+                rows.push(Row::Head(e.extra.group.clone()));
             }
             rows.push(Row::Item(k + usize::from(whole)));
         }
@@ -716,7 +716,7 @@ impl Screen for UnitList {
             row_box(c, list_x, list_w, y, item == self.rows.focus);
             let cy = y + ROW / 2.0;
             if whole && item == 0 {
-                match ctx.status.book(&self.path) {
+                match ctx.status.collection(&self.path) {
                     Some(Some(p)) => {
                         let pct = format!("{}%", (p * 100.0).round());
                         let x = right - ctx.text.measure(Face::Bold, &pct, 15.0);
@@ -774,7 +774,7 @@ impl Screen for UnitList {
             };
             let cy = y + ROW / 2.0;
             if whole && item == 0 {
-                match ctx.status.book(&self.path) {
+                match ctx.status.collection(&self.path) {
                     Some(Some(p)) => {
                         c.text_mid(&ctx.text, Face::Title, t("downloading"), text_x, cy, 21.0, cv::PURPLE_DARK);
                         let pct = format!("{}%", (p * 100.0).round());
@@ -818,7 +818,11 @@ impl Screen for UnitList {
                     cv::WHITE,
                 );
             }
-            let sub = if episode.label.is_empty() { fill(noun, &[&episode.words]) } else { episode.title.clone() };
+            let sub = if episode.extra.label.is_empty() {
+                fill(noun, &[&episode.extra.words])
+            } else {
+                episode.title.clone()
+            };
             let sub = ctx.text.fit(Face::Bold, &sub, 13.0, sub_w);
             c.text_mid(&ctx.text, Face::Bold, &sub, text_x, cy + 14.0, 13.0, alpha(cv::MUTED, fade));
             match (state, ctx.status.wanted(&self.path, &episode.dir)) {
@@ -838,7 +842,15 @@ impl Screen for UnitList {
                 (_, None) => {
                     let ids = self.senses.get(&episode.dir).map(Vec::as_slice).unwrap_or_default();
                     if !ids.iter().any(|id| ctx.progress.memory_state(id).is_some()) {
-                        c.text_right(&ctx.text, Face::Bold, &fill(noun, &[&episode.words]), right, cy, 15.0, cv::MUTED);
+                        c.text_right(
+                            &ctx.text,
+                            Face::Bold,
+                            &fill(noun, &[&episode.extra.words]),
+                            right,
+                            cy,
+                            15.0,
+                            cv::MUTED,
+                        );
                     }
                 }
             }

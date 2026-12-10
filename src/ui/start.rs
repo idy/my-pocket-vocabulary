@@ -151,10 +151,14 @@ impl Start {
         let lesson = ctx.lesson(&book, &episode.dir);
         let parent = book.path.rsplit_once('/').and_then(|(p, _)| tree::find(&ctx.tree, p)).map(Node::title);
         let mut current = Current {
-            label: if episode.label.is_empty() { episode.group.clone() } else { episode.label.clone() },
+            label: if episode.extra.label.is_empty() {
+                episode.extra.group.clone()
+            } else {
+                episode.extra.label.clone()
+            },
             title: episode.title.clone(),
             book: parent.map(|p| format!("{p} {}", book.title())).unwrap_or_else(|| book.title()),
-            words: episode.words as usize,
+            words: episode.extra.words as usize,
             ..Current::default()
         };
         if let Some(lesson) = lesson {
@@ -326,8 +330,9 @@ impl Start {
             Tile::Continue(_) => (cv::PURPLE, cv::PURPLE_DARK),
             Tile::Mistakes => (cv::CORAL, cv::CORAL_DARK),
             Tile::Language(path) => {
-                let color =
-                    tree::find(&ctx.tree, path).and_then(|n| cv::parse(n.info.color.as_deref())).unwrap_or(cv::BLUE);
+                let color = tree::find(&ctx.tree, path)
+                    .and_then(|n| cv::parse(n.info.extra.color.as_deref()))
+                    .unwrap_or(cv::BLUE);
                 (color, cv::darker(color, 0.2))
             }
         };
