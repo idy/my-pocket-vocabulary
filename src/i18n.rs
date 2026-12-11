@@ -54,6 +54,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("no_textbooks", "No textbooks yet", "还没有教材"),
     ("download_book", "Download the whole book", "下载整册"),
     ("downloading", "Downloading…", "正在下载…"),
+    ("downloading_units", "Downloading {} units…", "正在下载 {} 个单元…"),
+    ("downloading_lessons", "Downloading {} lessons…", "正在下载 {} 课…"),
     ("waiting", "Waiting", "等待中"),
     ("download", "Download", "下载"),
     ("learn_unit", "Learn this unit", "学这个单元"),

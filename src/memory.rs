@@ -256,6 +256,8 @@ impl FilterScope {
 #[derive(Clone, Debug, Default)]
 pub struct SenseIndex {
     by_id: HashMap<String, IndexedWord>,
+    /// Sense IDs belonging to each downloaded unit (`"<book_path>/<unit_dir>"`).
+    by_unit: HashMap<String, Vec<String>>,
     /// Order of languages as they appear in the tree.
     lang_order: Vec<String>,
     /// Order of books as they appear in the tree.
@@ -298,7 +300,9 @@ impl SenseIndex {
                             }
                         }
                     }
+                    let mut unit_ids = Vec::with_capacity(lesson.words.len());
                     for word in lesson.words {
+                        unit_ids.push(word.id.clone());
                         idx.by_id.entry(word.id.clone()).or_insert_with(|| IndexedWord {
                             word,
                             lesson_id: lesson.id.clone(),
@@ -312,6 +316,7 @@ impl SenseIndex {
                             unit_dir: unit_dir.clone(),
                         });
                     }
+                    idx.by_unit.insert(unit_path, unit_ids);
                 }
             }
         }
@@ -320,6 +325,12 @@ impl SenseIndex {
 
     pub fn get(&self, id: &str) -> Option<&IndexedWord> {
         self.by_id.get(id)
+    }
+
+    /// Sense IDs in a downloaded unit (`"<book_path>/<unit_dir>"`), avoiding
+    /// re-reading `lesson.json` from disk on the UI thread.
+    pub fn unit_senses(&self, unit_path: &str) -> &[String] {
+        self.by_unit.get(unit_path).map(Vec::as_slice).unwrap_or(&[])
     }
 
     pub fn len(&self) -> usize {
