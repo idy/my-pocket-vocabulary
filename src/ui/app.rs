@@ -8,6 +8,7 @@ use super::{start, widgets};
 use raylib_sys::{self as ffi, Texture2D};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use wordbook::catalog::{self, Downloads, Failure, Status, Task};
 use wordbook::gst::Player;
 use wordbook::i18n::{fill, t};
@@ -200,12 +201,35 @@ pub struct Ctx {
     toast: Option<(String, f64)>,
     volume_until: f64,
     seen_finished: u64,
+    seen_settled: u64,
+    last_settled_reload: f64,
+    reload_rx: Option<Receiver<(Vec<Node>, SenseIndex, String)>>,
+    reload_pending: bool,
     /// The last sync failed because the network was out.
     pub offline: bool,
 }
 
 /// Maximum cached word-photo textures kept in VRAM before LRU eviction.
 const PHOTO_CACHE_CAP: usize = 80;
+/// Minimum seconds between live tree reloads while a multi-unit pack unpacks.
+const SETTLED_RELOAD_INTERVAL: f64 = 1.0;
+
+fn collect_tree_chars(tree: &[Node]) -> String {
+    let mut chars = String::new();
+    let mut stack: Vec<&Node> = tree.iter().collect();
+    while let Some(node) = stack.pop() {
+        for title in node.info.title.values() {
+            chars.push_str(title);
+        }
+        for e in &node.info.episodes {
+            chars.push_str(&e.extra.label);
+            chars.push_str(&e.extra.group);
+            chars.push_str(&e.title);
+        }
+        stack.extend(node.children.iter());
+    }
+    chars
+}
 
 impl Ctx {
     fn new(pixel_scale: f32) -> Ctx {
@@ -218,8 +242,9 @@ impl Ctx {
         let extra = wordbook::i18n::all();
         let volume = Volume::detect();
         let seed = std::env::var("WORDBOOK_SEED").ok().and_then(|s| s.parse().ok());
+        let font_cache = save.join("cache").join("fonts");
         let mut ctx = Ctx {
-            text: Text::new(pixel_scale, &extra),
+            text: Text::new(pixel_scale, &extra, Some(&font_cache)),
             input: Controls::new(),
             dt: 0.0,
             time: 0.0,
@@ -247,6 +272,10 @@ impl Ctx {
             toast: None,
             volume_until: 0.0,
             seen_finished: 0,
+            seen_settled: 0,
+            last_settled_reload: 0.0,
+            reload_rx: None,
+            reload_pending: false,
             offline: false,
         };
         ctx.reload();
@@ -265,20 +294,67 @@ impl Ctx {
         self.tree = tree::load(&self.root());
         self.tree_rev = self.tree_rev.wrapping_add(1);
         self.index = SenseIndex::build(&self.tree);
-        let mut chars = String::new();
-        let mut stack: Vec<&Node> = self.tree.iter().collect();
-        while let Some(node) = stack.pop() {
-            for title in node.info.title.values() {
-                chars.push_str(title);
-            }
-            for e in &node.info.episodes {
-                chars.push_str(&e.extra.label);
-                chars.push_str(&e.extra.group);
-                chars.push_str(&e.title);
-            }
-            stack.extend(node.children.iter());
-        }
+        let chars = collect_tree_chars(&self.tree);
         self.text.need(&chars);
+    }
+
+    /// Starts an asynchronous tree + sense-index reload on a worker thread so
+    /// downloads and cover fetches never stall the 60 FPS UI thread.
+    fn start_reload(&mut self) {
+        if self.reload_rx.is_some() {
+            self.reload_pending = true;
+            return;
+        }
+        let root = self.root();
+        let (tx, rx) = mpsc::channel();
+        self.reload_rx = Some(rx);
+        std::thread::spawn(move || {
+            let tree = tree::load(&root);
+            let index = SenseIndex::build(&tree);
+            let chars = collect_tree_chars(&tree);
+            let _ = tx.send((tree, index, chars));
+        });
+    }
+
+    /// Evicts stale rendered card textures while keeping shaded boxes and word photos warm.
+    fn evict_cards(&mut self) {
+        self.made.retain(|key, tex| {
+            if key.starts_with("card:") {
+                unsafe { ffi::UnloadTexture(*tex) };
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    fn poll_reload(&mut self) {
+        let result = match &self.reload_rx {
+            Some(rx) => rx.try_recv(),
+            None => return,
+        };
+        match result {
+            Ok((tree, index, chars)) => {
+                self.reload_rx = None;
+                self.tree = tree;
+                self.tree_rev = self.tree_rev.wrapping_add(1);
+                self.index = index;
+                self.evict_cards();
+                self.text.need(&chars);
+                if self.reload_pending {
+                    self.reload_pending = false;
+                    self.start_reload();
+                }
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.reload_rx = None;
+                if self.reload_pending {
+                    self.reload_pending = false;
+                    self.start_reload();
+                }
+            }
+            Err(TryRecvError::Empty) => {}
+        }
     }
 
     /// Fetch a visible edition's jacket once per catalogue refresh.
@@ -409,14 +485,22 @@ impl Ctx {
         }
     }
 
-    /// Follows the downloads: reads the tree again when one has finished,
-    /// and tells of failures.
+    /// Follows the downloads: reloads the tree asynchronously when one
+    /// finishes (or periodically as units unpack), and tells of failures.
     fn follow_downloads(&mut self) {
         self.status = self.downloads.status();
+        self.poll_reload();
         if self.status.finished != self.seen_finished {
             self.seen_finished = self.status.finished;
-            self.forget_images();
-            self.reload();
+            self.seen_settled = self.status.settled;
+            self.last_settled_reload = self.time;
+            self.start_reload();
+        } else if self.status.settled != self.seen_settled
+            && self.time - self.last_settled_reload >= SETTLED_RELOAD_INTERVAL
+        {
+            self.seen_settled = self.status.settled;
+            self.last_settled_reload = self.time;
+            self.start_reload();
         }
         if self.status.synced > 0 {
             self.offline = false;
@@ -533,9 +617,11 @@ impl App {
             ctx.text.prewarm();
             ctx.forget_images();
         }
+        ctx.text.flush();
         if let Some(top) = self.stack.last_mut() {
             top.prepare(ctx);
         }
+        ctx.text.flush();
         unsafe {
             ffi::BeginDrawing();
             ffi::ClearBackground(if hold == Hold::ScreenOff { canvas::BLACK } else { canvas::BG });

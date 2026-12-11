@@ -40,7 +40,7 @@ struct Counts {
 }
 
 /// What Continue shows, read when the tree or the progress may have changed.
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 struct Current {
     label: String,
     title: String,
@@ -57,6 +57,7 @@ pub struct Start {
     row: Shelf,
     // Only bake visible tiles, including their focus ring, before drawing the main frame.
     faces: HashMap<usize, (bool, u64, u64, Target)>,
+    face_pool: Vec<Target>,
     current: Option<Current>,
     counts: Counts,
     mastered_total: usize,
@@ -64,6 +65,8 @@ pub struct Start {
     /// The tiles as last laid out, to keep the chosen one when others appear.
     shown: Vec<Tile>,
 }
+
+const FACE_POOL_MAX: usize = 6;
 
 /// The middle of the row of tiles, and their height.
 const ROW_Y: f32 = 228.0;
@@ -83,6 +86,7 @@ impl Start {
         Start {
             row: Shelf::new(focus),
             faces: HashMap::new(),
+            face_pool: Vec::new(),
             current: None,
             counts,
             mastered_total: ctx.progress.mastered_count(),
@@ -120,6 +124,14 @@ impl Start {
         tiles
     }
 
+    fn recycle_faces(&mut self) {
+        for (_, (_, _, _, target)) in self.faces.drain() {
+            if self.face_pool.len() < FACE_POOL_MAX {
+                self.face_pool.push(target);
+            }
+        }
+    }
+
     /// Keeps the chosen tile chosen when tiles appear or go, or chooses as
     /// the app opens when there were none.
     fn follow(&mut self, tiles: Vec<Tile>) {
@@ -132,43 +144,51 @@ impl Start {
         };
         self.row.jump(focus);
         self.shown = tiles;
-        self.faces.clear();
+        self.recycle_faces();
     }
 
     fn read_current(&mut self, ctx: &mut Ctx) {
         let stamp = Self::stamp(ctx);
-        self.counts = Self::counts(ctx);
-        self.mastered_total = ctx.progress.mastered_count();
+        let next_counts = Self::counts(ctx);
+        let next_mastered = ctx.progress.mastered_count();
         let next_tiles = Self::tiles(ctx);
-        if next_tiles != self.shown {
+        let tiles_changed = next_tiles != self.shown;
+        let counts_changed = next_counts != self.counts || next_mastered != self.mastered_total;
+        self.counts = next_counts;
+        self.mastered_total = next_mastered;
+        if tiles_changed {
             self.follow(next_tiles);
         }
         self.read_at = Some(stamp);
-        self.faces.clear();
-        self.current = None;
-        let Some(path) = ctx.settings.unit.clone() else { return };
-        let Some((book, episode)) = tree::unit(&ctx.tree, &path).map(|(b, e)| (b.clone(), e.clone())) else { return };
-        let lesson = ctx.lesson(&book, &episode.dir);
-        let parent = book.path.rsplit_once('/').and_then(|(p, _)| tree::find(&ctx.tree, p)).map(Node::title);
-        let mut current = Current {
-            label: if episode.extra.label.is_empty() {
-                episode.extra.group.clone()
+        let next_current = ctx.settings.unit.clone().and_then(|path| {
+            let (book, episode) = tree::unit(&ctx.tree, &path).map(|(b, e)| (b.clone(), e.clone()))?;
+            let lesson = ctx.lesson(&book, &episode.dir);
+            let parent = book.path.rsplit_once('/').and_then(|(p, _)| tree::find(&ctx.tree, p)).map(Node::title);
+            let mut current = Current {
+                label: if episode.extra.label.is_empty() {
+                    episode.extra.group.clone()
+                } else {
+                    episode.extra.label.clone()
+                },
+                title: episode.title.clone(),
+                book: parent.map(|p| format!("{p} {}", book.title())).unwrap_or_else(|| book.title()),
+                words: episode.extra.words as usize,
+                ..Current::default()
+            };
+            if let Some(lesson) = lesson {
+                current.words = lesson.words.len();
+                current.levels = LevelCounts::of(&ctx.progress, lesson.words.iter().map(|w| w.id.as_str()));
+                current.images = lesson.words.iter().filter_map(|w| w.image.clone()).take(3).collect();
             } else {
-                episode.extra.label.clone()
-            },
-            title: episode.title.clone(),
-            book: parent.map(|p| format!("{p} {}", book.title())).unwrap_or_else(|| book.title()),
-            words: episode.extra.words as usize,
-            ..Current::default()
-        };
-        if let Some(lesson) = lesson {
-            current.words = lesson.words.len();
-            current.levels = LevelCounts::of(&ctx.progress, lesson.words.iter().map(|w| w.id.as_str()));
-            current.images = lesson.words.iter().filter_map(|w| w.image.clone()).take(3).collect();
-        } else {
-            current.levels.new = current.words;
+                current.levels.new = current.words;
+            }
+            Some(current)
+        });
+        let current_changed = next_current != self.current;
+        self.current = next_current;
+        if counts_changed || current_changed {
+            self.recycle_faces();
         }
-        self.current = Some(current);
     }
 }
 
@@ -251,7 +271,16 @@ impl Screen for Start {
         let view_w = Canvas::now().view_w();
         self.row.prepare(tiles.len(), view_w);
         let mut faces = std::mem::take(&mut self.faces);
-        faces.retain(|index, _| self.row.visible.iter().any(|(i, _)| i == index));
+        let mut pool = std::mem::take(&mut self.face_pool);
+        let mut kept = HashMap::with_capacity(faces.len());
+        for (index, entry) in faces.drain() {
+            if self.row.visible.iter().any(|(i, _)| *i == index) {
+                kept.insert(index, entry);
+            } else if pool.len() < FACE_POOL_MAX {
+                pool.push(entry.3);
+            }
+        }
+        faces = kept;
         let canvas = Canvas::for_target(ctx.px);
         let font_gen = ctx.text.generation();
         let tree_rev = ctx.tree_rev;
@@ -264,10 +293,20 @@ impl Screen for Start {
             }) {
                 continue;
             }
+            let take_from_pool = |pool: &mut Vec<Target>| -> Target {
+                if let Some(pos) = pool.iter().position(|t| t.size() == size) {
+                    pool.swap_remove(pos)
+                } else {
+                    Target::new(size.0, size.1)
+                }
+            };
             let (active, tr, fg, target) =
-                faces.entry(index).or_insert_with(|| (focused, tree_rev, font_gen, Target::new(size.0, size.1)));
+                faces.entry(index).or_insert_with(|| (focused, tree_rev, font_gen, take_from_pool(&mut pool)));
             if target.size() != size {
-                *target = Target::new(size.0, size.1);
+                let old = std::mem::replace(target, take_from_pool(&mut pool));
+                if pool.len() < FACE_POOL_MAX {
+                    pool.push(old);
+                }
             }
             target.paint(|| self.draw_tile(ctx, &canvas, tile, focused));
             *active = focused;
@@ -275,6 +314,7 @@ impl Screen for Start {
             *fg = font_gen;
         }
         self.faces = faces;
+        self.face_pool = pool;
     }
 
     fn draw(&mut self, ctx: &mut Ctx, c: &Canvas) {
