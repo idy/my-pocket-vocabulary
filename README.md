@@ -26,6 +26,12 @@ My Pocket Vocabulary is a Gizlet app for children learning the words of their te
 - **Mistakes Book.** A word missed on the day it is first spelled just comes back that day; missed on a later day, it becomes a mistake (`lapses > 0 && box < 2`) until it is spelled right on two separate days in Review today. The book shows the words with their phonics, opens them as cards with A and prints them with Y. Review today and the Mistakes Book strictly isolate languages via `L/R` scopes so English and Chinese keyboards never mix.
 - **Print Portrait A4 Worksheets.** Press Y on any downloaded unit or in the Mistakes Book to preview and print a portrait A4 (`210 × 297 mm`, 2 columns × 5 rows) worksheet through Gizlet OS `gizlet print` (or save PDF into `worksheets/` offline). English sheets stay strictly picture-only with 4-line staves and no Chinese; Chinese sheets print pinyin (or a blanked meaning fallback) above teal tianzige grids.
 
+## Downloads and profile data
+
+Profiles on a device share the official textbooks and jackets in `$GIZLET_SHARED_DIR/library/lingo/` and font caches in `$GIZLET_SHARED_DIR/cache/fonts/`. On first use, the app moves existing official textbooks into the shared folder and fills gaps in books already there. If the launcher omits `GIZLET_SHARED_DIR` or `WORDBOOK_CATALOG` selects a custom catalogue, content stays in the profile's save folder. Each profile keeps its own history, settings and worksheets.
+
+On Gizlet OS with the system download service, shared downloads can continue after you leave the app. Reopening the app picks up completed units and ongoing downloads. On other systems downloads run inside the app.
+
 ## Controls
 
 | Handheld | Keyboard | Does |
@@ -71,9 +77,10 @@ Every push to `main` publishes `<version>-dev.<run number>` across all four targ
 
 | Variable | Sets |
 | --- | --- |
-| `GIZLET_SAVE_DIR` | The save folder (default `./save`): settings, `history.jsonl`, `seen.jsonl`, `worksheets/`, and `library/lingo/` |
+| `GIZLET_SAVE_DIR` | The profile's save folder (default `./save`) for `settings.ini`, `history.jsonl`, `seen.jsonl` and `worksheets/` |
+| `GIZLET_SHARED_DIR` | The launcher's device-wide content folder for this app's official catalogue |
 | `GIZLET_LANG` | The interface language |
-| `GIZLET_CLI` | Path to the `gizlet` CLI binary for wireless printing (defaults to `gizlet` on `PATH`) |
+| `GIZLET_CLI` | Path to the `gizlet` CLI binary for wireless printing and system downloads (defaults to `gizlet` on `PATH`) |
 | `WORDBOOK_PRINT_OUT` | Export generated worksheet PDFs directly to this path on desktop without submitting to a printer |
 | `WORDBOOK_CATALOG` | Override the online HTTP(S) catalogue URL instead of `https://pocketlibrary.cc/my-pocket-vocabulary/pocket-dir.json` |
 | `WORDBOOK_SCRIPT`, `WORDBOOK_CAPTURE` | Button presses to replay, and where to save the screen when they end. A scripted run draws in a hidden window that never takes focus, stays silent, and ignores real keys |

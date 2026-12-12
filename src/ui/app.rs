@@ -169,6 +169,7 @@ pub struct Ctx {
     pub dt: f32,
     pub time: f64,
     pub save: PathBuf,
+    library: wordbook::Library,
     pub settings: Settings,
     /// The textbooks in the library folder, as the catalogue laid them out.
     pub tree: Vec<Node>,
@@ -242,7 +243,11 @@ impl Ctx {
         let extra = wordbook::i18n::all();
         let volume = Volume::detect();
         let seed = std::env::var("WORDBOOK_SEED").ok().and_then(|s| s.parse().ok());
-        let font_cache = save.join("cache").join("fonts");
+        let library = wordbook::Library::open(&save).unwrap_or_else(|e| {
+            eprintln!("wordbook: cannot open library: {e}");
+            std::process::exit(1);
+        });
+        let font_cache = library.base.join("cache").join("fonts");
         let mut ctx = Ctx {
             text: Text::new(pixel_scale, &extra, Some(&font_cache)),
             input: Controls::new(),
@@ -256,7 +261,8 @@ impl Ctx {
             tree: Vec::new(),
             tree_rev: 0,
             index: SenseIndex::default(),
-            downloads: catalog::start_downloads(),
+            downloads: catalog::start_downloads(&library.root),
+            library,
             status: Status::default(),
             power: Power::new(),
             power_events: Vec::new(),
@@ -278,15 +284,15 @@ impl Ctx {
             reload_pending: false,
             offline: false,
         };
+        // Include books installed by the system worker while the app was closed.
         ctx.reload();
         ctx.text.prewarm();
         ctx.sync();
         ctx
     }
 
-    /// The folder the textbooks are kept in: `$GIZLET_SAVE_DIR/library/lingo`.
     pub fn root(&self) -> PathBuf {
-        wordbook::library_root(&self.save)
+        self.library.root.clone()
     }
 
     /// Reads the textbook tree again and refreshes the cached downloaded sense index.
@@ -371,7 +377,7 @@ impl Ctx {
         self.requested_covers.clear();
         let root = self.root();
         let _ = std::fs::create_dir_all(&root);
-        self.downloads.push(Task::Sync { url: catalog::catalog_url(), root });
+        self.downloads.push(Task::Sync { url: self.library.url.clone(), root });
     }
 
     pub fn download_book(&mut self, book: &str) {

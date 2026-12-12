@@ -117,8 +117,9 @@ pub fn read_dir_info(dir: &Path) -> Option<Dir> {
     core::read_dir_info::<DirExtra, EpisodeExtra>(dir)
 }
 
-pub fn start_downloads() -> Downloads {
-    Downloads::start::<DirExtra, EpisodeExtra>(POLICY)
+/// Follow the system queue for this library, including jobs from an earlier run.
+pub fn start_downloads(root: &Path) -> Downloads {
+    Downloads::start_for_root::<DirExtra, EpisodeExtra>(POLICY, root)
 }
 
 #[cfg(test)]
@@ -197,6 +198,73 @@ pub mod tests {
         fs::write(dir.join("pocket-dir.json"), catalog.to_string()).unwrap();
         let file = dir.join("pocket-dir.json").to_string_lossy().replace('\\', "/");
         format!("file:///{}", file.trim_start_matches('/'))
+    }
+
+    #[test]
+    fn profiles_share_only_the_official_textbooks() {
+        use crate::memory::SenseIndex;
+        use crate::progress::Progress;
+        use crate::{print, settings::Settings, tree, Library};
+
+        // Change launcher variables in child processes, away from parallel tests.
+        let Some(base) = std::env::var_os("WORDBOOK_TEST_STORAGE").map(PathBuf::from) else {
+            let base = temp("profiles");
+            let shared = base.join("shared");
+            for (dir, url) in [(Path::new(""), ""), (&shared, ""), (&shared, "https://example.org/private.json")] {
+                let result = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "catalog::tests::profiles_share_only_the_official_textbooks"])
+                    .env("WORDBOOK_TEST_STORAGE", &base)
+                    .env("GIZLET_SHARED_DIR", dir)
+                    .env_remove("GIZLET_BROKER")
+                    .env("WORDBOOK_CATALOG", url)
+                    .status()
+                    .unwrap();
+                assert!(result.success());
+            }
+            fs::remove_dir_all(base).unwrap();
+            return;
+        };
+
+        let a = base.join("a");
+        let b = base.join("b");
+        let shared = base.join("shared");
+        let first = Library::open(&a).unwrap();
+        if !std::env::var("WORDBOOK_CATALOG").unwrap().is_empty() {
+            assert_eq!(first.base, a);
+            assert_eq!(first.root, a.join("library/lingo"));
+            assert!(tree::load(&first.root).is_empty());
+            return;
+        }
+        if my_pocket_core::shared_dir().is_none() {
+            // Old launcher, then an upgrade with the same official catalogue.
+            assert_eq!(first.root, a.join("library/lingo"));
+            let url = site(&base.join("site"), &["u01", "u02"], b"picture");
+            sync(&url, &first.root, 1).unwrap();
+            let marker = serde_json::json!({"url": CATALOG_URL, "catalog": "c1", "synced": 1});
+            fs::write(first.root.join(SYNCED), marker.to_string()).unwrap();
+            return;
+        }
+        assert_eq!(first.root, shared.join("library/lingo"));
+        assert!(first.root.join(SYNCED).is_file() && !a.join("library/lingo").exists());
+        let book = first.root.join("en/cambridge/sm/1");
+        install_book(&book, &read_dir_info(&book).unwrap(), &|_| {}).unwrap();
+        let mut progress = Progress::open(&a).unwrap();
+        progress.mark_seen("en.ruler", 2).unwrap();
+        progress.record_practice("en.ruler", "sm1/u01", true, 3, 1).unwrap();
+        Settings { reps: 5, ..Settings::default() }.store(&a).unwrap();
+        print::save_worksheet(&a, "unit-1", b"worksheet").unwrap();
+
+        let second = Library::open(&b).unwrap();
+        let tree = tree::load(&second.root);
+        assert_eq!(SenseIndex::build(&tree).len(), 2);
+        let (book, unit) = tree::unit(&tree, "en/cambridge/sm/1/u01").unwrap();
+        assert_eq!(tree::here(book, unit), tree::Here::Ready);
+        let other = Progress::open(&b).unwrap();
+        assert!(!other.has_history() && !other.seen("en.ruler"));
+        assert_eq!(Settings::load(&b), Settings::default());
+        for file in ["history.jsonl", "seen.jsonl", "settings.ini", "worksheets"] {
+            assert!(a.join(file).exists() && !shared.join(file).exists());
+        }
     }
 
     #[test]

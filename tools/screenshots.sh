@@ -9,6 +9,8 @@
 # zero-history shots. Scripted runs draw in a hidden window that never takes
 # focus.
 set -eu
+# Keep fixtures in the temporary profile even when launched from Gizlet.
+unset GIZLET_SHARED_DIR GIZLET_BROKER
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 cargo build --locked
