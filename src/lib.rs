@@ -23,10 +23,21 @@ pub use my_pocket_core::{images, natural, now, power, replace_file, save_dir, vo
 
 use std::path::{Path, PathBuf};
 
-/// The textbook library root inside the profile's save folder:
-/// `$GIZLET_SAVE_DIR/library/lingo`.
-pub fn library_root(save: &Path) -> PathBuf {
-    my_pocket_core::library_root(save, Some("lingo"))
+/// Resolve the catalogue once so later syncs and resumed downloads always use
+/// the same content area. Only the official catalogue can be shared.
+pub struct Library {
+    pub base: PathBuf,
+    pub root: PathBuf,
+    pub url: String,
+}
+
+impl Library {
+    pub fn open(save: &Path) -> std::io::Result<Self> {
+        let url = catalog::catalog_url();
+        let base = my_pocket_core::content_dir(save, Some("lingo"), url == catalog::CATALOG_URL)?;
+        let root = my_pocket_core::ensure_library_root(&base, Some("lingo"))?;
+        Ok(Self { base, root, url })
+    }
 }
 
 /// The local calendar day of a Unix time, counted from 1970-01-01.
